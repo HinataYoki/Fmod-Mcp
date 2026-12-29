@@ -1,0 +1,60 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS runner for this manual check
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-26-intel
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fmod-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    timeout-minutes: 15
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.10"
+          - os: windows-latest
+            python: "3.11"
+          - os: ${{ inputs.macos_runner || 'macos-26-intel' }}
+            python: "3.14"
+          - os: ubuntu-latest
+            python: "3.15"
+    env:
+      PYTHONUTF8: "1"
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run --locked ruff check src tests scripts
+      - run: uv run --locked ruff format --check src tests scripts
+      - name: Offline tests and stdio handshake
+        run: uv run --locked python -m pytest -q -m "not studio"
+      - name: Build source distribution and wheel
+        run: uv build --no-sources
+      - name: Check packaged resources and run installed CLI outside the checkout
+        run: uv run --locked python scripts/check_distribution.py
