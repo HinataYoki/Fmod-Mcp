@@ -1,5 +1,7 @@
 # FMOD Direct MCP
 
+[![CI](https://github.com/HinataYoki/Fmod-Mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/HinataYoki/Fmod-Mcp/actions/workflows/ci.yml)
+
 **从 Codex 等 MCP 客户端直接操作正在运行的 FMOD Studio。** 查询工程、搭建音效事件、编辑轨道和参数、调整混音、预览批量变更，并按指定平台构建 Bank。
 
 [English](docs/english.md) · [常用操作](skills/fmod-studio/references/mcp.md) · [开发与验证](docs/development.md) · [上游与许可](THIRD_PARTY_NOTICES.md)
@@ -54,7 +56,7 @@ MCP 自带 [FMOD Studio 技能](skills/fmod-studio/SKILL.md)。连接后调用 `
 
 - 启用写入后，每次执行都在同一个 Studio 脚本中先核对当前工程绝对路径。切换工程后旧连接拒绝操作。只读模式也可指定 `--project` 锁定目标。
 - 单项编辑立即影响 Studio 内存。批量入口先用 `event_changes_preview` 生成差异，再用 `event_changes_apply` 提交。确认令牌限本次连接、五分钟内有效、只能使用一次。单项工具不经过该预览步骤。
-- 导入会复制音频。保存会包含手动修改，调用时还要传入绝对工程路径。构建要求明确的 Bank 和平台，Master 与字符串 Bank 也可能变化。建议在版本控制下操作。
+- 导入音频会立即写磁盘。同名导入默认拒绝覆盖。需要替换时，先查 `audio_usage` 确认影响范围和原文件备份，再传入与目标匹配的 `replace_audio_guid`。保存会包含手动修改，调用时还要传入绝对工程路径。构建要求明确的 Bank 和平台，Master 与字符串 Bank 也可能变化。建议在版本控制下操作。
 - 不开放任意脚本执行和通用删除工具。只连接本机回环地址。只读边界作用于本 MCP 服务，Studio 脚本端口本身仍具备写入能力。
 - [xDarkzx 的上游项目](https://github.com/xDarkzx/Dans_Fmod_Studio_MCP)提供了制作工具基础。本项目采用独立传输、工具分级、工程校验和批量预览流程，保留了适用的上游模块和 [Apache-2.0 许可](LICENSE)。
 
@@ -66,4 +68,4 @@ MCP 自带 [FMOD Studio 技能](skills/fmod-studio/SKILL.md)。连接后调用 `
 - “把指定的三个事件下调 2 dB。先给我看原值与目标值，等我确认再应用。”
 - “检查所选事件与引擎约定的路径、GUID、空间属性和标签顺序是否一致。”
 
-工具总数反映注册的接口。已实测范围、仍需验证的能力及错误恢复方式见[验证说明](docs/development.md)。
+GitHub Actions 在 Linux、Windows 和 macOS 上运行离线测试，检查源码发行包和 wheel，并从独立环境启动 MCP。真实 Studio 修改、保存和构建在本地工程副本上单独验证。已实测范围、仍需验证的能力及错误恢复方式见[验证说明](docs/development.md)。
