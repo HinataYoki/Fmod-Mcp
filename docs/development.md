@@ -1,6 +1,10 @@
 # 开发与验证
 
-[使用说明](../README.md) · [制作示例](workflows.md) · [来源与许可](../THIRD_PARTY_NOTICES.md)
+[使用说明](../README.md) · [制作示例](../skills/fmod-studio/references/mcp.md) · [来源与许可](../THIRD_PARTY_NOTICES.md)
+
+## 内置指南
+
+`tools/guide.py` 只接受固定章节，`fmod_studio_guide` 不连接 Studio。指南源文件放在 `skills/fmod-studio`，wheel 由 Hatch 一起打包，开发安装直接读取同一份源文件。更新说明后，运行 `uv run --locked python -m pytest -q tests/test_guide.py`，检查三种模式的权限和章节映射。从仓库外验证安装后的文件读取，避免只在源码目录内能用。
 
 ## 一次调用经过哪些步骤
 

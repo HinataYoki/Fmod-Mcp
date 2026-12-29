@@ -1,0 +1,4 @@
+interface:
+  display_name: "FMOD Studio 制作"
+  short_description: "在 FMOD Studio 中编排事件和参数、检查混音并验证 Bank 交付"
+  default_prompt: "使用 $fmod-studio 查看当前工程和所选事件的参数、空间属性与 Bank 归属，先不修改。"

@@ -27,7 +27,7 @@ command = "D:/Tools/Fmod-Mcp/.venv/Scripts/fmod-direct-mcp.exe"
 args = ["--mode", "inspect"]
 ```
 
-Restart the connection. Ask the client to call `project_get_info`, list events without direct bank assignments with `project_audit`, or inspect a specific event's tracks and parameters with `event_inspect`.
+Restart the connection. Call `fmod_studio_guide` to read the bundled Chinese Studio skill offline. Its `section` accepts `index`, `authoring`, `mcp` and `delivery`. Tools-only clients can use it without installing separate skills. Ask the client to call `project_get_info`, list events without direct bank assignments with `project_audit`, or inspect a specific event's tracks and parameters with `event_inspect`.
 
 ## Enable authoring
 
@@ -39,13 +39,13 @@ args = ["--mode", "edit", "--project", "D:/Audio/Demo/Demo.fspro"]
 
 | Mode | Total tools | Scope |
 | --- | ---: | --- |
-| `inspect` | 39 | Default. Read-only queries and diffs. No apply token. |
-| `edit` | 97 | Adds audition, event creation, instruments, automation, routing and edits in Studio memory. |
-| `publish` | 100 | Also enables audio import, project save and targeted bank builds. |
+| `inspect` | 40 | Default. Read-only queries and diffs. No apply token. |
+| `edit` | 98 | Adds audition, event creation, instruments, automation, routing and edits in Studio memory. |
+| `publish` | 101 | Also enables audio import, project save and targeted bank builds. |
 
 Both write modes require an existing `.fspro`. You can also pin a read-only session to one project. Every pinned request checks the active project inside the same Studio script that performs the operation. Switching to another project causes requests to fail. The server exposes named tools only. Keep the underlying Studio script server local and trusted.
 
-Individual edits take effect immediately. For batch changes, show the user the `before` and `after` values from `event_changes_preview` before submitting its single-use token to `event_changes_apply`. The plan expires after five minutes. Reconnects, stale values and reused tokens require a fresh preview. An empty `banks` list removes all direct bank assignments. See the [example payloads](workflows.md).
+Individual edits take effect immediately. For batch changes, show the user the `before` and `after` values from `event_changes_preview` before submitting its single-use token to `event_changes_apply`. The plan expires after five minutes. Reconnects, stale values and reused tokens require a fresh preview. An empty `banks` list removes all direct bank assignments. See the [example payloads](../skills/fmod-studio/references/mcp.md).
 
 Saving includes manual changes and requires the bound absolute path as `confirm_project`. Imports copy files. Building can change the master and strings banks as well as requested banks. Check the build log and output files before delivery. A timeout can mean the command executed without a response. Inspect Studio before repeating it. Recovery after a partial write is best effort.
 

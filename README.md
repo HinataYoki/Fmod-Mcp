@@ -2,7 +2,7 @@
 
 **从 Codex 等 MCP 客户端直接操作正在运行的 FMOD Studio。** 查询工程、搭建音效事件、编辑轨道和参数、调整混音、预览批量变更，并按指定平台构建 Bank。
 
-[English](docs/english.md) · [常用操作](docs/workflows.md) · [开发与验证](docs/development.md) · [上游与许可](THIRD_PARTY_NOTICES.md)
+[English](docs/english.md) · [常用操作](skills/fmod-studio/references/mcp.md) · [开发与验证](docs/development.md) · [上游与许可](THIRD_PARTY_NOTICES.md)
 
 ```text
 MCP 客户端  ── stdio ──  fmod-direct-mcp  ── 127.0.0.1:3663 ──  FMOD Studio
@@ -40,13 +40,17 @@ args = ["--mode", "inspect"]
 args = ["--mode", "edit", "--project", "D:/Audio/Demo/Demo.fspro"]
 ```
 
+## 使用内置编辑器技能
+
+MCP 自带 [FMOD Studio 技能](skills/fmod-studio/SKILL.md)。连接后调用 `fmod_studio_guide`，按 `section` 获取 `index`、`authoring`、`mcp` 或 `delivery`。例如用 `{"section":"mcp"}` 查看批量改动与回读流程。工具返回当前访问模式，离线可用。使用 Magpie 时只接入 MCP，工具名可能显示为 `fmod__fmod_studio_guide`。技能和工具随版本一起更新，无需另装。
+
 ## 选择权限
 
 | 模式 | 数量 | 可执行操作 |
 | --- | ---: | --- |
-| `inspect` 默认 | 39 | 只读查询、项目检查、事件预览差异。不会发出可应用令牌 |
-| `edit` | 97 | 包含查询、试听、创建事件、调整参数、Mixer、轨道和批量编辑。要求 `--project` |
-| `publish` | 100 | 另开 `audio_import`、`project_save` 和 `project_build`。要求 `--project` |
+| `inspect` 默认 | 40 | 只读查询、项目检查、事件预览差异。不会发出可应用令牌 |
+| `edit` | 98 | 包含查询、试听、创建事件、调整参数、Mixer、轨道和批量编辑。要求 `--project` |
+| `publish` | 101 | 另开 `audio_import`、`project_save` 和 `project_build`。要求 `--project` |
 
 - 启用写入后，每次执行都在同一个 Studio 脚本中先核对当前工程绝对路径。切换工程后旧连接拒绝操作。只读模式也可指定 `--project` 锁定目标。
 - 单项编辑立即影响 Studio 内存。批量入口先用 `event_changes_preview` 生成差异，再用 `event_changes_apply` 提交。确认令牌限本次连接、五分钟内有效、只能使用一次。单项工具不经过该预览步骤。

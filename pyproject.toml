@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fmod-direct-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local MCP authoring tools for a running FMOD Studio project"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,6 +24,12 @@ dev = ["pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.12"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fmod_direct"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills/fmod-studio" = "fmod_direct/skills/fmod-studio"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "skills/fmod-studio", "tests", "docs", "examples", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "pyproject.toml", "uv.lock"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
