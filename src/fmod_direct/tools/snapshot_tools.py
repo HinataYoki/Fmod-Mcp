@@ -42,7 +42,8 @@ def register(mcp, client):
             target: snapshot:/ path or {guid}.
         """
         return await client.execute(
-            "var s=L(p.target,'Snapshot');return {guid:G(s),name:N(s),path:P(s)};",
+            "var s=L(p.target,'Snapshot');return {guid:G(s),name:N(s),path:P(s),"
+            "tracks:s.snapshotTracks.map(function(t){return {guid:G(t),strip:G(t.mixerStrip)};})};",
             target=target,
         )
 
@@ -63,22 +64,21 @@ def register(mcp, client):
 
     @mcp.tool()
     async def snapshot_bind_group(snapshot_target: str, group_target: str) -> dict[str, object]:
-        """Bind a mixer group's captured settings to a snapshot.
-
-        Snapshots store per-group mixer states. Binding a group to a snapshot
-        tells Studio that group owns a setting within it, so later mixer edits
-        while the snapshot is armed capture into that snapshot.
-
-        Args:
-            snapshot_target: snapshot:/ path or {guid}.
-            group_target: bus:/ or mixer group path/{guid}.
-        """
+        """Add or reuse a snapshot track for a project bus. Does not set any property overrides."""
         return await client.execute(
-            "var s=L(p.snapshot_target);"
-            "var g=L(p.group_target);"
-            "var binds=s.relationships&&s.relationships.groups?true:false;"
-            "if(binds){s.relationships.groups.add(g);}"
-            "return {snapshot:N(s)||P(s),group:N(g)||P(g),bound:binds};",
+            """
+            var s=L(p.snapshot_target,"Snapshot"),g=L(p.group_target,["MixerGroup","MixerMaster","MixerReturn"]);
+            function binding(){return s.snapshotTracks.filter(function(t){return G(t.mixerStrip)===G(g);})[0];}
+            var t=binding(),existing=!!t;
+            if(!existing){
+              t=project.create("SnapshotTrack");
+              try{
+                t.snapshot=s;t.mixerStrip=g;
+                if(G(binding())!==G(t)||G(t.snapshot)!==G(s))throw Error("Snapshot track read-back failed");
+              }catch(err){project.deleteObject(t);throw err;}
+            }
+            return {snapshot:N(s)||P(s),group:N(g)||P(g),bound:true,track:G(t),existing:existing};
+            """,
             snapshot_target=snapshot_target,
             group_target=group_target,
         )

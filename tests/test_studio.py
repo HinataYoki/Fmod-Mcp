@@ -119,3 +119,61 @@ async def test_unsaved_event_and_conflict(project):
         )
         assert cursor["result"]["cursor"] == 1
         assert cursor["result"]["initial"] == 0
+
+
+@pytest.mark.skipif(
+    os.getenv("FMOD_TEST_WRITES") != "DISPOSABLE", reason="Requires a disposable project"
+)
+async def test_mixer_routes_snapshot_vca_and_send(project):
+    async with connect(project, "edit") as call:
+        label = "Mcp" + uuid.uuid4().hex[:12]
+        group = (await call("mixer_group_create", name=label))["result"]["guid"]
+        assert group
+        with pytest.raises(RuntimeError, match="Cyclic"):
+            await call("mixer_group_route", target=group, output_target=group)
+        vca = (await call("vca_create", name=label))["result"]["guid"]
+        with pytest.raises(RuntimeError, match="Expected"):
+            await call("mixer_group_create", name=label + "_Bad", output_target=vca)
+        assert not any(
+            g["name"] == label + "_Bad" for g in (await call("mixer_group_list"))["result"]
+        )
+
+        snapshot = (await call("snapshot_create", name=label))["result"]["guid"]
+        for existing in (False, True):
+            bound = (
+                await call("snapshot_bind_group", snapshot_target=snapshot, group_target=group)
+            )["result"]
+            linked = (await call("vca_assign", vca_target=vca, strip_target=group))["result"]
+            assert bound["bound"] and bound["existing"] is existing
+            assert linked["existing"] is existing
+        assert (await call("snapshot_info", target=snapshot))["result"]["tracks"] == [
+            {"guid": bound["track"], "strip": group}
+        ]
+        assert (await call("vca_info", target=vca))["result"]["strips"] == [group]
+
+        event = (await call("event_create", name=label))["result"]["guid"]
+        other = (await call("event_create", name=label + "_Other"))["result"]["guid"]
+        strip = (await call("event_add_track", target=event))["result"]["mixerGroupGuid"]
+        with pytest.raises(RuntimeError, match="another event"):
+            await call(
+                "mixer_send_create", event_target=other, source_group_target=strip, return_name="FX"
+            )
+        with pytest.raises(RuntimeError, match="Expected"):
+            await call("mixer_group_route", target=strip, output_target=group)
+        send = (
+            await call(
+                "mixer_send_create",
+                event_target=event,
+                source_group_target=strip,
+                return_name="FX",
+                level_db=-3.5,
+            )
+        )["result"]
+        with pytest.raises(RuntimeError, match="already in use"):
+            await call(
+                "mixer_send_create", event_target=event, source_group_target=strip, return_name="FX"
+            )
+        chain = (await call("mixer_effect_list", target=strip))["result"]
+        sends = [fx for fx in chain if fx["entity"] == "MixerSend"]
+        assert len(sends) == 1 and sends[0]["guid"] == send["sendGuid"]
+        assert sends[0]["returnBus"] == send["returnBus"] and sends[0]["level_db"] == -3.5

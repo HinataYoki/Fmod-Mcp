@@ -55,11 +55,22 @@ def register(mcp, client):
             output_target: Optional output bus/group path or {guid}.
         """
         check_name(name)
-        body = "var g=studio.project.create('MixerGroup');g.name=p.name;"
-        if output_target:
-            body += "g.output=L(p.output_target);"
-        body += "return {guid:G(g),name:N(g)};"
-        return await client.execute(body, name=name, output_target=output_target)
+        return await client.execute(
+            """
+            var output=p.output_target===null?project.workspace.mixer.masterBus:
+                L(p.output_target,["MixerGroup","MixerMaster"]);
+            if((output.input||[]).some(function(i){return i.entity==="MixerGroup"&&
+                N(i)&&N(i).toLowerCase()===p.name.toLowerCase();}))throw Error("Duplicate mixer group");
+            var g=project.create("MixerGroup");
+            try {
+              g.output=output;g.name=p.name;
+              if(!G(g)||G(g.output)!==G(output)||N(g)!==p.name)throw Error("Mixer group creation failed");
+              return {guid:G(g),name:N(g),path:P(g),output:P(g.output)};
+            }catch(err){project.deleteObject(g);throw err;}
+            """,
+            name=name,
+            output_target=output_target,
+        )
 
     @mcp.tool()
     async def mixer_group_list() -> dict[str, object]:
@@ -145,7 +156,9 @@ def register(mcp, client):
             "var arr=(rel&&rel.destinations)?rel.destinations:[];"
             "var out=[];"
             "for(var i=0;i<arr.length&&i<50;i++){"
-            "out.push({guid:G(arr[i]),name:N(arr[i]),entity:arr[i].entity});}"
+            "var fx=arr[i],row={guid:G(fx),name:N(fx),entity:fx.entity};"
+            "if(fx.entity==='MixerSend'){row.returnBus=G(fx.mixerReturn);row.level_db=fx.level;}"
+            "out.push(row);}"
             "return out;",
             target=target,
         )
@@ -201,8 +214,8 @@ def register(mcp, client):
             target: vca:/ path or {guid}.
         """
         return await client.execute(
-            "var v=L(p.target,'MixerVCA');var vol=null;try{vol=v.volume;}catch(__e){}"
-            "return {guid:G(v),name:N(v),volume:vol};",
+            "var v=L(p.target,'MixerVCA');"
+            "return {guid:G(v),name:N(v),volume:v.volume,strips:v.slaves.map(G)};",
             target=target,
         )
 
@@ -226,24 +239,20 @@ def register(mcp, client):
         """Assign a mixer strip (group/bus) to a VCA so the VCA's fader
         scales it alongside every other strip assigned to it.
 
-        FMOD's docs don't name the exact assignment relationship — this
-        tries a couple of plausible names and raises a clear error instead
-        of silently doing nothing if neither applies.
-
         Args:
             vca_target: vca:/ path or {guid}.
             strip_target: Mixer group/bus path or {guid} to assign.
         """
         return await client.execute(
-            "var v=L(p.vca_target);var s=L(p.strip_target);"
-            "var names=['vcas','assignedVCAs'];var done=false;"
-            "for(var i=0;i<names.length;i++){"
-            "try{if(s.relationships&&s.relationships[names[i]]){"
-            "s.relationships[names[i]].add(v);done=true;break;}}catch(__e){}}"
-            "if(!done)throw new Error("
-            "'Could not find a VCA-assignment relationship on this strip; "
-            "inspect it with utility_dump to find the correct relationship name.');"
-            "return {vca:G(v),strip:G(s)};",
+            """
+            var v=L(p.vca_target,"MixerVCA"),strip=L(p.strip_target,["MixerGroup","MixerReturn","MixerMaster","MixerInput"]);
+            function assigned(){return strip.masters.some(function(m){return G(m)===G(v);});}
+            var existing=assigned();
+            if(!existing)strip.relationships.masters.add(v);
+            if(!assigned()||!v.slaves.some(function(s){return G(s)===G(strip);}))
+              throw Error("VCA assignment read-back failed");
+            return {vca:G(v),strip:G(strip),existing:existing};
+            """,
             vca_target=vca_target,
             strip_target=strip_target,
         )
@@ -268,12 +277,28 @@ def register(mcp, client):
         check_name(return_name)
         _check_volume(level_db)
         return await client.execute(
-            "var e=L(p.event_target);var g=L(p.source_group_target);"
-            "var ret=e.addReturnTrack(p.return_name);"
-            "var fx=g.effectChain.addEffect('SendEffect');"
-            "fx.target=ret;"
-            "try{fx.level=p.level_db;}catch(__e){}"
-            "return {returnGuid:G(ret),returnName:N(ret),sendGuid:G(fx)};",
+            """
+            var e=L(p.event_target,"Event"),g=L(p.source_group_target,"EventMixerGroup");
+            if(!g.groupTrack || G(g.groupTrack.event)!==G(e))throw Error("Source track belongs to another event");
+            if(e.returnTracks.some(function(r){return N(r.mixerReturn)&&
+              N(r.mixerReturn).toLowerCase()===p.return_name.toLowerCase();}))
+              throw Error("Return track name already in use");
+            var ret=e.addReturnTrack(p.return_name),fx=null;
+            try {
+              var dest=ret.mixerReturn;
+              if(!dest||N(dest)!==p.return_name)throw Error("Return track creation failed");
+              fx=g.effectChain.addEffect("MixerSend");
+              if(!fx)throw Error("Cannot add a send");
+              fx.mixerReturn=dest;
+              fx.level=p.level_db;
+              if(G(fx.mixerReturn)!==G(dest)||Math.abs(fx.level-p.level_db)>0.0001)
+                throw Error("Send target or level not accepted by Studio");
+              return {returnGuid:G(ret),returnName:N(dest),returnBus:G(dest),sendGuid:G(fx),level_db:fx.level};
+            }catch(err){
+              try{if(fx)project.deleteObject(fx);}finally{if(ret)project.deleteObject(ret);}
+              throw err;
+            }
+            """,
             event_target=event_target,
             source_group_target=source_group_target,
             return_name=return_name,
