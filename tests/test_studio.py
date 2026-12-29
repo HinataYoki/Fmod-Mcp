@@ -432,3 +432,32 @@ async def test_batch_preview_rejects_replaced_bank_and_bus_at_same_path(project)
         )
         await call("event_changes_apply", token=undo["token"])
         assert (await call("event_inspect", target=event))["result"] == original
+
+
+@pytest.mark.skipif(
+    os.getenv("FMOD_TEST_WRITES") != "DISPOSABLE", reason="Requires a disposable project"
+)
+async def test_markers_keep_unique_names_and_event_ownership(project):
+    async with connect(project, "edit") as call:
+        name = "Marker" + uuid.uuid4().hex[:12]
+        event = (await call("event_create", name=name))["result"]["guid"]
+        other = (await call("event_create", name=name + "Other"))["result"]["guid"]
+        track = (await call("event_add_marker_track", target=event))["result"]["guid"]
+        wrong = (await call("event_add_marker_track", target=other))["result"]["guid"]
+        marker = (await call("marker_add_named", track_target=track, name="Hit", position=0.25))[
+            "result"
+        ]["guid"]
+        loop = (
+            await call("marker_add_region", track_target=track, name="Loop", position=1, length=0.5)
+        )["result"]["guid"]
+        with pytest.raises(RuntimeError, match="already in use"):
+            await call("marker_rename", target=loop, name="Hit")
+        with pytest.raises(RuntimeError, match="already in use"):
+            await call("marker_add_region", track_target=track, name="hit", position=2, length=1)
+        with pytest.raises(RuntimeError, match="another event"):
+            await call(
+                "marker_add_transition", track_target=wrong, position=3, destination_target=marker
+            )
+        assert not (await call("marker_list", track_target=wrong))["result"]
+        markers = (await call("marker_list", track_target=track))["result"]
+        assert {m["guid"]: m["name"] for m in markers} == {marker: "Hit", loop: "Loop"}

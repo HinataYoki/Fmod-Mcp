@@ -55,13 +55,7 @@ def register(mcp, client):
         _check_position(position)
         return await client.execute(
             "var t=L(p.track_target,'MarkerTrack');"
-            "var mrel=t.relationships&&t.relationships.markers;"
-            "var existing=(mrel&&mrel.destinations)?mrel.destinations:[];"
-            "for(var i=0;i<existing.length;i++){"
-            "if(N(existing[i])===p.name){throw new Error("
-            "'a marker named \\''+p.name+'\\' already exists on this track "
-            "(guid '+G(existing[i])+'); use marker_list to inspect it or "
-            "marker_set_position to move it instead of creating a duplicate.');}}"
+            "uniqueName(t.markers,p.name);"
             "var m=t.addNamedMarker(p.name,p.position);"
             "return {guid:G(m),name:N(m)};",
             track_target=track_target,
@@ -96,14 +90,7 @@ def register(mcp, client):
             raise FmodMCPError(ErrorCode.INVALID_TYPE, f"invalid loop_mode {loop_mode!r}")
         return await client.execute(
             "var t=L(p.track_target,'MarkerTrack');"
-            "var mrel=t.relationships&&t.relationships.markers;"
-            "var existing=(mrel&&mrel.destinations)?mrel.destinations:[];"
-            "for(var i=0;i<existing.length;i++){"
-            "if(existing[i].entity==='LoopRegion'&&N(existing[i])===p.name){"
-            "throw new Error('a region named \\''+p.name+'\\' already exists "
-            "on this track (guid '+G(existing[i])+'); use marker_list to "
-            "inspect it or marker_set_region to move/resize it instead of "
-            "creating a duplicate.');}}"
+            "uniqueName(t.markers,p.name);"
             "var lm=studio.project.regionLoopMode[p.loop_mode];"
             "var r=t.addRegion(p.position,p.length,p.name,lm);"
             "return {guid:G(r),name:N(r)};",
@@ -208,7 +195,8 @@ def register(mcp, client):
         """
         check_name(name, path_segment=False)
         return await client.execute(
-            "var o=L(p.target,['NamedMarker','LoopRegion']);o.name=p.name;return {guid:G(o),name:N(o)};",
+            "var o=L(p.target,['NamedMarker','LoopRegion']);"
+            "uniqueName(o.markerTrack.markers,p.name,o);o.name=p.name;return {guid:G(o),name:N(o)};",
             target=target,
             name=name,
         )
