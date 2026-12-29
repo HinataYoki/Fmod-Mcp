@@ -29,7 +29,7 @@ packages = ["src/fmod_direct"]
 "skills/fmod-studio" = "fmod_direct/skills/fmod-studio"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "skills/fmod-studio", "tests", "docs", "examples", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "pyproject.toml", "uv.lock"]
+include = ["src", "skills/fmod-studio", "scripts/check_distribution.py", "tests", "docs", "examples", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "pyproject.toml", "uv.lock"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

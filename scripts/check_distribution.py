@@ -22,6 +22,12 @@ def check_archives(dist):
     with tarfile.open(source) as archive, zipfile.ZipFile(wheel) as package:
         src = {p.split("/", 1)[-1] for p in archive.getnames()}
         binary = set(package.namelist())
+        assert {
+            "scripts/check_distribution.py",
+            "uv.lock",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
+        } <= src
         assert resources <= src
         assert {"fmod_direct/" + p for p in resources} <= binary
         for js in ("live.js", "edits.js"):
@@ -74,8 +80,11 @@ async def smoke():
         opts = StdioServerParameters(command=str(cli), args=args)
         async with stdio_client(opts) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
-            tools = {t.name for t in (await session.list_tools()).tools}
+            tools = {t.name: t for t in (await session.list_tools()).tools}
             assert len(tools) == count
+            assert all(t.inputSchema.get("additionalProperties") is False for t in tools.values())
+            if mode == "publish":
+                assert "replace_audio_guid" in tools["audio_import"].inputSchema["properties"]
             for section in GUIDES:
                 r = await session.call_tool("fmod_studio_guide", {"section": section})
                 assert not r.isError and r.structuredContent["access"] == mode
