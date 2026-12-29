@@ -74,6 +74,7 @@ def register(mcp, client):
             if(e.getParameterPresets().some(function(k){return N(k.presetOwner)===p.name;}))
               throw Error("Parameter already exists on this event: "+p.name);
             if(project.lookup("parameter:/"+p.name))throw Error("Preset exists; use parameter_link");
+            uniqueName(project.workspace.masterParameterPresetFolder.items,p.name);
             var def={name:p.name,type:pt,min:p.min,max:p.max};
             if(p.labels)def.enumerationLabels=p.labels;
             var prm=e.addGameParameter(def),actual=prm.preset||prm;

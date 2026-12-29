@@ -47,7 +47,7 @@ def register(mcp, client):
         """
         check_name(name)
         return await client.execute(
-            "var o=L(p.target,'Event');if(o.folder.items.some(function(i){return G(i)!==G(o)&&N(i)&&N(i).toLowerCase()===p.name.toLowerCase();}))throw Error('Event name already in use');"
+            "var o=L(p.target,'Event');uniqueName(o.folder.items,p.name,o);"
             "o.name=p.name;return {guid:G(o),name:N(o),path:P(o)};",
             target=target,
             name=name,
@@ -63,8 +63,7 @@ def register(mcp, client):
         """
         return await client.execute(
             """var o=L(p.target,"Event"),folder=L(p.folder,["EventFolder","MasterEventFolder"]);
-            if(folder.items.some(function(i){return G(i)!==G(o) && N(i) && N(i).toLowerCase()===N(o).toLowerCase();}))
-              throw Error("Event name already in use in destination folder");
+            uniqueName(folder.items,N(o),o);
             o.folder=folder;
             if(G(o.folder)!==G(folder))throw Error("Event folder change failed");
             return {guid:G(o),path:P(o)};""",

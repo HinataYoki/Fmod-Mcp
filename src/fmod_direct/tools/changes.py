@@ -7,6 +7,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ._common import check_name
 from .queries import LIVE
 
 EDITS = LIVE + Path(__file__).with_name("edits.js").read_text(encoding="utf-8")
@@ -63,6 +64,9 @@ def register(mcp, client):
         changes: Annotated[list[Change], Field(min_length=1, max_length=50)],
     ) -> dict[str, object]:
         """Compare proposed edits to live events. No changes. banks=[] unassigns ALL direct banks."""
+        for change in changes:
+            if change.name is not None:
+                check_name(change.name)
         items = [item.model_dump(exclude_none=True) for item in changes]
         response = await client.execute(EDITS + "return prepare(p.items);", items=items)
         if client.settings.mode != "inspect":
@@ -87,6 +91,9 @@ def register(mcp, client):
         audio_guid: str | None = None,
     ) -> dict[str, object]:
         """Create an event with optional existing folder, bank, output bus and AudioFile GUID on a new track."""
+        check_name(name)
+        if any(ref is not None and not ref.strip() for ref in (folder, bank, bus, audio_guid)):
+            raise ValueError("Provide a non-empty reference or omit the optional field")
         return await client.execute(
             EDITS
             + """
@@ -94,8 +101,7 @@ def register(mcp, client):
         var folder=p.folder?L(p.folder,["EventFolder","MasterEventFolder"]):project.workspace.masterEventFolder;
         var owner=p.bank?L(p.bank,"Bank"):null,output=p.bus?bus(p.bus):null;
         var audio=p.audio?L(p.audio,"AudioFile"):null;
-        if(folder.items.some(function(i){return N(i) && N(i).toLowerCase()===name.toLowerCase();}))
-          throw Error("Name already in use: "+name);
+        uniqueName(folder.items,name);
         var e=project.create("Event");
         try{
           e.folder=folder;e.name=name;
@@ -157,6 +163,7 @@ def register(mcp, client):
           if(G(next)===G(g)||seen[G(next)])throw Error("Cyclic routing");
           seen[G(next)]=true;next=next.output;
         }
+        uniqueName(busChildren(out),N(g),g);
         g.output=out;return {guid:G(g),path:P(g),output:P(g.output)};
         """,
             target=target,
@@ -201,6 +208,8 @@ def register(mcp, client):
           var all=instances(type).map(N);
           requested.forEach(function(name){
             if(all.indexOf(name)<0)throw Error("Unknown "+type+": "+name);
+            if(all.filter(function(k){return k&&k.toLowerCase()===name.toLowerCase();}).length>1)
+              throw Error("Ambiguous "+type+": "+name);
           });
         }
         names("Bank",p.banks);names("Platform",p.platforms);

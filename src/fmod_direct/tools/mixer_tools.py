@@ -59,8 +59,7 @@ def register(mcp, client):
             """
             var output=p.output_target===null?project.workspace.mixer.masterBus:
                 L(p.output_target,["MixerGroup","MixerMaster"]);
-            if((output.input||[]).some(function(i){return i.entity==="MixerGroup"&&
-                N(i)&&N(i).toLowerCase()===p.name.toLowerCase();}))throw Error("Duplicate mixer group");
+            uniqueName(busChildren(output),p.name);
             var g=project.create("MixerGroup");
             try {
               g.output=output;g.name=p.name;
@@ -103,7 +102,8 @@ def register(mcp, client):
         """
         check_name(name)
         return await client.execute(
-            "var g=L(p.target,['MixerGroup','EventMixerGroup']);g.name=p.name;return {guid:G(g),name:N(g)};",
+            "var g=L(p.target,['MixerGroup','EventMixerGroup']);"
+            "uniqueName(busChildren(g.output),p.name,g);g.name=p.name;return {guid:G(g),name:N(g)};",
             target=target,
             name=name,
         )
@@ -195,6 +195,7 @@ def register(mcp, client):
         """
         check_name(name)
         return await client.execute(
+            "uniqueName(project.workspace.mixer.vca,p.name);"
             "var v=studio.project.create('MixerVCA');v.name=p.name;return {guid:G(v),name:N(v)};",
             name=name,
         )

@@ -61,6 +61,14 @@ def encode_command(body: str, params: dict, expected: str | None, request_id: st
         }
         return N(o);
       }
+      function uniqueName(siblings,name,self){
+        if(siblings.some(function(i){
+          return G(i)!==G(self) && N(i) && N(i).toLowerCase()===name.toLowerCase();
+        }))throw Error("Name already in use: "+name);
+      }
+      function busChildren(output){
+        return output.input.filter(function(i){return i.entity!=="MixerInput";});
+      }
       function L(t,type){
         if(!t)throw Error("Missing target");
         var o=project.lookup(t);

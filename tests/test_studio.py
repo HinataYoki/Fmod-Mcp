@@ -279,3 +279,35 @@ async def test_parameter_range_and_label_edits(project):
             await call("parameter_add", event_target=event, name=name + "Neg", min=-6, max=-2)
         )["result"]
         assert negative["initial"] == -2
+
+
+@pytest.mark.skipif(
+    os.getenv("FMOD_TEST_WRITES") != "DISPOSABLE", reason="Requires a disposable project"
+)
+async def test_duplicate_names_and_destinations(project):
+    async with connect(project, "edit") as call:
+        name = "Clash" + uuid.uuid4().hex[:12]
+        for kind in ("event", "bank", "snapshot", "mixer_group", "vca"):
+            await call(kind + "_create", name=name)
+            with pytest.raises(RuntimeError, match="already in use"):
+                await call(kind + "_create", name=name.lower())
+            if kind == "vca":
+                continue
+            other = (await call(kind + "_create", name=name + "B"))["result"]["guid"]
+            if kind == "event":
+                with pytest.raises(RuntimeError, match="already in use"):
+                    await call(
+                        "event_changes_preview", changes=[{"target": other, "name": name.lower()}]
+                    )
+                with pytest.raises(RuntimeError, match="already in use"):
+                    await call("folder_create", path=name.lower() + "/Child")
+            if kind == "mixer_group":
+                nested = (await call("mixer_group_create", name=name, output_target=other))[
+                    "result"
+                ]["guid"]
+                with pytest.raises(RuntimeError, match="already in use"):
+                    await call("mixer_group_route", target=nested, output_target="bus:/")
+            rename = "event_set_name" if kind == "event" else kind + "_rename"
+            with pytest.raises(RuntimeError, match="already in use"):
+                await call(rename, target=other, name=name)
+            assert (await call(kind + "_info", target=other))["result"]["name"] == name + "B"

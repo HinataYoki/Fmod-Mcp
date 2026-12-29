@@ -15,7 +15,7 @@ def register(mcp, client):
         """
         check_name(name)
         return await client.execute(
-            "if(project.lookup('bank:/'+p.name))throw Error('Bank name already in use');"
+            "uniqueName(project.workspace.masterBankFolder.items,p.name);"
             "var b=studio.project.create('Bank');b.name=p.name;"
             "return {guid:G(b),name:N(b),path:P(b)};",
             name=name,
@@ -49,7 +49,8 @@ def register(mcp, client):
         """
         check_name(name)
         return await client.execute(
-            "var b=L(p.target,'Bank');b.name=p.name;return {guid:G(b),name:N(b),path:P(b)};",
+            "var b=L(p.target,'Bank');uniqueName(b.folder.items,p.name,b);"
+            "b.name=p.name;return {guid:G(b),name:N(b),path:P(b)};",
             target=target,
             name=name,
         )

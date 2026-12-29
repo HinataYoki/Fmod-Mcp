@@ -107,6 +107,10 @@ async def test_schema_rejections_precede_any_connection(tmp_path, monkeypatch):
     for name, args in [
         ("audio_import", {"file_path": str(directory)}),
         ("event_create", {"name": "Test", "bank_path": "bank:/SFX"}),
+        ("event_create", {"name": "Test", "folder": " "}),
+        ("event_create", {"name": ".."}),
+        ("folder_create", {"path": "SFX/Hit\nFX"}),
+        ("event_changes_preview", {"changes": [{"target": "event:/A", "name": "."}]}),
         ("bank_create", {"name": "wrong/path"}),
         ("snapshot_create", {"name": " leading"}),
         ("event_set_name", {"target": "event:/Test", "name": "New\nName"}),

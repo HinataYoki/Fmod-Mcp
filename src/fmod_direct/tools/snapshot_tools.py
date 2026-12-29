@@ -17,13 +17,14 @@ def register(mcp, client):
         state — e.g. a 'dungeon' or 'night' reverb/level shift layered over
         the base mix. Mixer settings are captured by Studio when you move a
         control while the snapshot is armed; pass the returned path to
-        snapshot_bind_group to pin a group's current settings.
+        snapshot_bind_group to add a track, then set overrides in Studio.
 
         Args:
             name: Snapshot name.
         """
         check_name(name)
         return await client.execute(
+            "uniqueName(project.workspace.mixer.snapshotList.items,p.name);"
             "var s=studio.project.create('Snapshot');s.name=p.name;"
             "return {guid:G(s),name:N(s),path:P(s)};",
             name=name,
@@ -57,7 +58,8 @@ def register(mcp, client):
         """
         check_name(name)
         return await client.execute(
-            "var s=L(p.target,'Snapshot');s.name=p.name;return {guid:G(s),name:N(s)};",
+            "var s=L(p.target,'Snapshot');uniqueName(s.folder.items,p.name,s);"
+            "s.name=p.name;return {guid:G(s),name:N(s)};",
             target=target,
             name=name,
         )

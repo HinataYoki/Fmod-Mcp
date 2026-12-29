@@ -2,6 +2,7 @@
 
 from typing import Literal
 
+from ._common import check_name
 from .queries import LIVE, Limit, Offset
 
 
@@ -29,21 +30,17 @@ def register(mcp, client):
     ) -> dict[str, object]:
         """Find or create an event folder hierarchy such as SFX/Player or event:/SFX/Player."""
         parts = path.removeprefix("event:/").split("/")
-        if len(parts) > 24 or any(
-            not part.strip()
-            or part.strip() != part
-            or len(part) > 200
-            or part in {".", ".."}
-            or "\\" in part
-            for part in parts
-        ):
+        if len(parts) > 24:
             raise ValueError("Invalid folder path")
+        for part in parts:
+            check_name(part)
         return await client.execute(
             LIVE
             + """
         var parent=project.workspace.masterEventFolder;
         p.parts.forEach(function(name){
           var child=parent.items.filter(function(o){return N(o)===name;})[0];
+          uniqueName(parent.items,name,child);
           if(child && child.entity!=="EventFolder")throw Error("Name belongs to another object: "+name);
           if(!child){
             child=project.create("EventFolder");

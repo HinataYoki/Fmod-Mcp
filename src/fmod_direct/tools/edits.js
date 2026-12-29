@@ -6,7 +6,7 @@ function bus(target) {
   return item;
 }
 function checkedName(value) {
-  if(!value.trim() || value!==value.trim() || /[\\/\x00-\x1f]/.test(value))
+  if(value==="." || value===".." || !value.trim() || value!==value.trim() || /[\\/\x00-\x1f]/.test(value))
     throw Error("Expected one non-empty name, without slashes or surrounding whitespace");
   return value;
 }
@@ -38,8 +38,7 @@ function prepare(changes) {
     if(c.name!==undefined && c.name!==e.name){
       after.name=checkedName(c.name);
       after.path=old.path.slice(0,old.path.lastIndexOf("/")+1)+after.name;
-      var existing=project.lookup(after.path);
-      if(existing && G(existing)!==old.guid)throw Error("Destination exists: "+after.path);
+      uniqueName(e.folder.items,after.name,e);
     }
     var key=after.path.toLowerCase();
     if(names[key])throw Error("Duplicate destination: "+after.path);
