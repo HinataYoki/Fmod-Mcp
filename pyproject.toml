@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fmod-direct-mcp"
+version = "0.1.0"
+description = "Local MCP authoring tools for a running FMOD Studio project"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+dependencies = ["mcp>=1.26,<2", "pydantic>=2.11,<3", "filelock>=3.16,<4"]
+
+[project.urls]
+Repository = "https://github.com/HinataYoki/Fmod-Mcp"
+Issues = "https://github.com/HinataYoki/Fmod-Mcp/issues"
+
+[project.scripts]
+fmod-direct-mcp = "fmod_direct.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.12"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fmod_direct"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = ["studio: opt-in live tests using an isolated Studio project"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
