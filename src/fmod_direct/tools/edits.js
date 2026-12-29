@@ -11,10 +11,24 @@ function checkedName(value) {
   return value;
 }
 function sameVolume(a,b){return Math.abs(a-b)<0.0001;}
+function setBanks(row,banks) {
+  var refs=banks.map(function(b){return {path:P(b),guid:G(b)};});
+  refs.sort(function(a,b){return a.path<b.path?-1:a.path>b.path?1:0;});
+  row.banks=refs.map(function(b){return b.path;});
+  row.bank_guids=refs.map(function(b){return b.guid;});
+}
+function snapshotEvent(e) {
+  var row=summary(e);
+  row.bus_guid=G(e.mixerInput&&e.mixerInput.output);
+  setBanks(row,e.banks);
+  return row;
+}
 function validateResult(e,after) {
-  var got=summary(e);
+  var got=snapshotEvent(e);
   if(!sameVolume(got.volume_db,after.volume_db) || got.max_voices!==after.max_voices ||
-     got.name!==after.name || got.bus!==after.bus || JSON.stringify(got.banks)!==JSON.stringify(after.banks))
+     got.path!==after.path || got.name!==after.name || got.bus!==after.bus || got.bus_guid!==after.bus_guid ||
+     JSON.stringify(got.bank_guids)!==JSON.stringify(after.bank_guids) ||
+     JSON.stringify(got.banks)!==JSON.stringify(after.banks))
     throw Error("Studio read-back mismatch "+got.path+"; inspect the event");
   return got;
 }
@@ -22,19 +36,19 @@ function change(e,from,to) {
   if (from.name!==to.name) e.name=to.name;
   if (!sameVolume(from.volume_db,to.volume_db)) e.mixer.masterBus.volume=to.volume_db;
   if (from.max_voices!==to.max_voices) e.automatableProperties.maxVoices=to.max_voices;
-  if (from.bus!==to.bus) e.mixerInput.output=to.bus ? bus(to.bus) : null;
+  if (from.bus_guid!==to.bus_guid) e.mixerInput.output=to.bus_guid ? bus(to.bus_guid) : null;
   var rel=e.relationships.banks;
-  to.banks.forEach(function(k){if(from.banks.indexOf(k)<0)rel.add(L(k,"Bank"));});
-  from.banks.forEach(function(k){if(to.banks.indexOf(k)<0)rel.remove(L(k,"Bank"));});
+  to.bank_guids.forEach(function(k){if(from.bank_guids.indexOf(k)<0)rel.add(L(k,"Bank"));});
+  from.bank_guids.forEach(function(k){if(to.bank_guids.indexOf(k)<0)rel.remove(L(k,"Bank"));});
   return validateResult(e,to);
 }
 function prepare(changes) {
   var seen={},names={};
   return changes.map(function(c) {
-    var e=L(c.target,"Event"),old=summary(e);
+    var e=L(c.target,"Event"),old=snapshotEvent(e);
     if(seen[old.guid])throw Error("Duplicate target: "+old.path);
     seen[old.guid]=true;
-    var after=summary(e);
+    var after=snapshotEvent(e);
     if(c.name!==undefined && c.name!==e.name){
       after.name=checkedName(c.name);
       after.path=old.path.slice(0,old.path.lastIndexOf("/")+1)+after.name;
@@ -45,8 +59,12 @@ function prepare(changes) {
     names[key]=true;
     if(c.volume_db!==undefined)after.volume_db=c.volume_db;
     if(c.max_voices!==undefined)after.max_voices=c.max_voices;
-    if(c.bus!==undefined)after.bus=P(bus(c.bus));
-    if(c.banks!==undefined)after.banks=c.banks.map(function(k){return P(L(k,"Bank"));}).sort();
+    if(c.bus!==undefined){
+      var output=bus(c.bus);
+      after.bus=P(output);
+      after.bus_guid=G(output);
+    }
+    if(c.banks!==undefined)setBanks(after,c.banks.map(function(k){return L(k,"Bank");}));
     if(after.banks.some(function(k,i,a){return i>0 && a[i-1]===k;}))
       throw Error("Duplicate bank assignment");
     return {before:old,after:after};
@@ -67,7 +85,7 @@ function applyChanges(changes,expected) {
   }catch(err){
     var failures=[];
     touched.reverse().forEach(function(row) {
-      try {var e=L(row.before.guid,"Event");change(e,summary(e),row.before);}
+      try {var e=L(row.before.guid,"Event");change(e,snapshotEvent(e),row.before);}
       catch(restore){failures.push(row.before.path+" "+String(restore));}
     });
     throw Error(String(err)+(failures.length?"; rollback failed: "+failures.join(", "):"; previous values restored"));

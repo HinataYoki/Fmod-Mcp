@@ -392,3 +392,43 @@ async def test_publish_copy(project):
         size = (output / platform / (bank + ".bank")).stat().st_size
         assert built["studio_confirmed"] and size > 0
         print("Saved", event["path"], guid, asset["guid"], bank, platform, size, "bytes")
+
+
+@pytest.mark.skipif(
+    os.getenv("FMOD_TEST_WRITES") != "DISPOSABLE", reason="Requires a disposable project"
+)
+async def test_batch_preview_rejects_replaced_bank_and_bus_at_same_path(project):
+    async with connect(project, "edit") as call:
+        name = "Route" + uuid.uuid4().hex[:12]
+        event = (await call("event_create", name=name))["result"]["guid"]
+        patch = [
+            {"target": event, "banks": ["bank:/" + name], "bus": "bus:/" + name, "volume_db": -7}
+        ]
+        for kind in ("bank", "mixer_group"):
+            await call(kind + "_create", name=name)
+        original = (await call("event_inspect", target=event))["result"]
+        for kind in ("bank", "mixer_group"):
+            preview = await call("event_changes_preview", changes=patch)
+            after = preview["result"][0]["after"]
+            target = after["bank_guids"][0] if kind == "bank" else after["bus_guid"]
+            await call(kind + "_rename", target=target, name=name + "Old")
+            await call(kind + "_create", name=name)
+            with pytest.raises(RuntimeError, match="Stale preview"):
+                await call("event_changes_apply", token=preview["token"])
+            assert (await call("event_inspect", target=event))["result"] == original
+        fresh = await call("event_changes_preview", changes=patch)
+        applied = await call("event_changes_apply", token=fresh["token"])
+        assert applied["result"]["events"] == [fresh["result"][0]["after"]]
+        undo = await call(
+            "event_changes_preview",
+            changes=[
+                {
+                    "target": event,
+                    "banks": [],
+                    "bus": original["bus"],
+                    "volume_db": original["volume_db"],
+                }
+            ],
+        )
+        await call("event_changes_apply", token=undo["token"])
+        assert (await call("event_inspect", target=event))["result"] == original
