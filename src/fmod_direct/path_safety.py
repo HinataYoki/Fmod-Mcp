@@ -4,6 +4,7 @@
 
 import os
 import sys
+from pathlib import Path
 
 from fmod_direct.error_codes import ErrorCode, FmodMCPError
 
@@ -32,7 +33,8 @@ def _is_blocked(resolved: str, blocked: str) -> bool:
     # on macOS /etc, /tmp, and /var are symlinks into /private/..., so an
     # already-realpath'd `resolved` (e.g. "/private/etc/x") would never
     # match a literal "/etc" prefix otherwise, silently defeating the block.
-    blocked = os.path.realpath(blocked)
+    blocked = os.path.normcase(os.path.realpath(blocked))
+    resolved = os.path.normcase(resolved)
     return resolved == blocked or resolved.startswith(blocked + os.sep)
 
 
@@ -47,25 +49,15 @@ def safe_path(path: str) -> str:
     """
     if not path:
         raise FmodMCPError(ErrorCode.INVALID_PATH, "Path cannot be empty")
-    if not os.path.isabs(path):
+    if not Path(path).is_absolute():
         raise FmodMCPError(ErrorCode.INVALID_PATH, "Path must be absolute")
     if ".." in path.replace("\\", "/").split("/"):
         raise FmodMCPError(ErrorCode.INVALID_PATH, "Path traversal not allowed")
     resolved = os.path.realpath(path)
-    # Block system directories
-    if sys.platform == "win32":
-        resolved_lower = resolved.lower()
-        for blocked in _BLOCKED_DIRS_WIN:
-            if resolved_lower.startswith(blocked.lower()):
-                raise FmodMCPError(
-                    ErrorCode.INVALID_PATH,
-                    f"Access to system directory not allowed: {blocked}",
-                )
-    else:
-        for blocked in _BLOCKED_DIRS_NIX:
-            if _is_blocked(resolved, blocked):
-                raise FmodMCPError(
-                    ErrorCode.INVALID_PATH,
-                    f"Access to system directory not allowed: {blocked}",
-                )
+    blocked_roots = _BLOCKED_DIRS_WIN if sys.platform == "win32" else _BLOCKED_DIRS_NIX
+    for blocked in blocked_roots:
+        if _is_blocked(resolved, blocked):
+            raise FmodMCPError(
+                ErrorCode.INVALID_PATH, f"Access to system directory not allowed: {blocked}"
+            )
     return resolved

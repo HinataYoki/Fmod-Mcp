@@ -30,6 +30,7 @@ def register(mcp, client):
             LIVE
             + """
         return {filePath:project.filePath, workspace:G(project.workspace), version:studio.version,
+          assets_directory:project.workspace.masterAssetFolder.getAbsoluteAssetPath(),
           events:instances("Event").length, banks:instances("Bank").length,
           assets:instances("AudioFile").length, buses:instances("MixerGroup").length,
           modified:typeof project.isModified==="boolean" ? project.isModified : null};

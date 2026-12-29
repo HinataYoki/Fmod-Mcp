@@ -336,6 +336,9 @@ async def test_publish_copy(project):
     if any(p.resolve() != p for p in root.rglob("*")):
         pytest.fail("The copy must not contain links to other directories")
     async with connect(project, "publish") as call:
+        info = (await call("project_get_info"))["result"]
+        if Path(info["assets_directory"]).resolve() != assets:
+            pytest.fail("The copy must use its own Assets directory")
         build = (await call("project_build_info"))["result"]
         output = root / "Build"
         if (root / build["output"]).resolve() != output or output.exists() or build["subfolders"]:
@@ -350,7 +353,24 @@ async def test_publish_copy(project):
         source = root / (label + ".wav")
         shutil.copyfile(wav, source)
         asset = (await call("audio_import", file_path=str(source)))["result"]
-        assert asset["name"] == source.name
+        assert asset["name"] == source.name and not asset["replaced"]
+        dest = assets / source.name
+        assert dest.read_bytes() == source.read_bytes()
+        with pytest.raises(RuntimeError, match="would overwrite"):
+            await call("audio_import", file_path=str(source))
+        with pytest.raises(RuntimeError, match="GUID does not match"):
+            await call(
+                "audio_import",
+                file_path=str(source),
+                replace_audio_guid="{" + str(uuid.uuid4()) + "}",
+            )
+        assert dest.read_bytes() == source.read_bytes()
+        reused = (await call("audio_import", file_path=str(dest)))["result"]
+        assert reused["reused"] and reused["guid"] == asset["guid"]
+        replaced = (
+            await call("audio_import", file_path=str(source), replace_audio_guid=asset["guid"])
+        )["result"]
+        assert replaced["replaced"] and replaced["guid"] == asset["guid"]
         event = (await call("event_create", name=label, bank=bank_path, audio_guid=asset["guid"]))[
             "result"
         ]
