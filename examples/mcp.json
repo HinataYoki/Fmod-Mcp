@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "fmod": {
+      "command": "D:/Tools/Fmod-Mcp/.venv/Scripts/fmod-direct-mcp.exe",
+      "args": ["--mode", "inspect"]
+    }
+  }
+}
