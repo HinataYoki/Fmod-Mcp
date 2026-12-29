@@ -1,4 +1,4 @@
-"""Opt-in real Studio checks. Only the last test can modify a disposable project."""
+"""Opt-in real Studio checks. Mutating tests need an explicit disposable project."""
 
 import os
 import sys
@@ -177,3 +177,48 @@ async def test_mixer_routes_snapshot_vca_and_send(project):
         sends = [fx for fx in chain if fx["entity"] == "MixerSend"]
         assert len(sends) == 1 and sends[0]["guid"] == send["sendGuid"]
         assert sends[0]["returnBus"] == send["returnBus"] and sends[0]["level_db"] == -3.5
+
+
+@pytest.mark.skipif(
+    os.getenv("FMOD_TEST_WRITES") != "DISPOSABLE", reason="Requires a disposable project"
+)
+async def test_automation_drivers_retries_and_precision(project):
+    async with connect(project, "edit") as call:
+        label = "Curve" + uuid.uuid4().hex[:12]
+        event = (await call("event_create", name=label))["result"]["guid"]
+        other = (await call("event_create", name=label + "Other"))["result"]["guid"]
+        strip = (await call("event_add_track", target=event))["result"]["mixerGroupGuid"]
+        base = {"target": strip, "property": "volume"}
+        timeline = {**base, "driver": event, "driver_type": "timeline"}
+        with pytest.raises(RuntimeError, match="Timeline must belong"):
+            await call("automation_add", **base, driver=other, driver_type="timeline")
+        with pytest.raises(RuntimeError, match="Expected"):
+            await call("automation_add", **base, driver=event)
+        assert not (await call("automation_list", **base))["result"]["curves"]
+        points = [[0, -9], [0.712345678, -3]]
+        first = (await call("automation_add_curve", **timeline, points=points))["result"]
+        assert first["added"] == 2
+        retry = (await call("automation_add_curve", **timeline, points=points))["result"]
+        assert retry["guid"] == first["guid"] and retry["added"] == 0
+        with pytest.raises(RuntimeError, match="already exists"):
+            await call("automation_add_curve", **timeline, points=[[1, -6], [0, -8]])
+        single = (await call("automation_add", **timeline, position=0, value=-9))["result"]
+        assert single["curveGuid"] == first["guid"] and single["added"] == 0
+        param = (await call("parameter_add", event_target=event, name=label))["result"]
+        with pytest.raises(RuntimeError, match="driver range"):
+            await call("automation_add", **base, driver=param["guid"], position=2)
+        second = (
+            await call(
+                "automation_add", **base, driver="parameter:/" + label, position=0.25, value=-5
+            )
+        )["result"]
+        again = (
+            await call("automation_add", **base, driver=param["proxyGuid"], position=0.25, value=-5)
+        )["result"]
+        assert again["curveGuid"] == second["curveGuid"] and again["added"] == 0
+        curves = (await call("automation_list", **base))["result"]["curves"]
+        assert len(curves) == 2
+        by_id = {c["guid"]: c for c in curves}
+        assert by_id[first["guid"]]["points"] == points
+        assert by_id[second["curveGuid"]]["driverGuid"] == param["guid"]
+        assert by_id[second["curveGuid"]]["points"] == [[0.25, -5]]

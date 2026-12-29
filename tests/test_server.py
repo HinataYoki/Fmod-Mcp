@@ -4,6 +4,7 @@ import time
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
 from fmod_direct.bridge import Settings, StudioClient
@@ -158,3 +159,35 @@ async def test_server_uses_server_side_plan(tmp_path, monkeypatch):
     with pytest.raises(Exception, match="used or expired"):
         await server.call_tool("event_changes_apply", {"token": token})
     assert len(captured) == 2
+
+
+async def test_curve_arguments_keep_precision_outside_studio_script(tmp_path, monkeypatch):
+    project = tmp_path / "test.fspro"
+    project.touch()
+    server = make_server(Settings(mode="edit", project=project))
+    commands = []
+
+    async def capture(self, command, **params):
+        commands.append((command, params))
+        return {"result": {"guid": "curve"}}
+
+    monkeypatch.setattr(StudioClient, "execute", capture)
+    base = {
+        "target": "track",
+        "property": "volume",
+        "driver": "event:/Test",
+        "driver_type": "timeline",
+    }
+    for invalid in ([], [[0, -6], [0, -3]], [[-1, -3]], [[1, 2, 3]], [[0, float("inf")]]):
+        with pytest.raises(ToolError):
+            await server.call_tool("automation_add_curve", {**base, "points": invalid})
+    assert not commands
+    points = [[0.712345678, -1.23456789]]
+    await server.call_tool("automation_add_curve", {**base, "points": points})
+    await server.call_tool(
+        "automation_add", {**base, "position": points[0][0], "value": points[0][1]}
+    )
+    assert len(commands) == 2 and commands[0] == commands[1]
+    command, params = commands[0]
+    assert params["points"] == points
+    assert "0.712" not in command and "1.234" not in command

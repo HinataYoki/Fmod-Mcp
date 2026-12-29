@@ -5,10 +5,7 @@ import math
 from fmod_direct.constants import MAX_AUTOMATION_POINTS
 from fmod_direct.error_codes import ErrorCode, FmodMCPError
 
-# Properties the scripting API exposes to addAutomator(). Confirmed against
-# the official reference: mixer groups/buses/VCAs automate `volume`; events
-# automate `volume`/`pitch`; mixer effects automate their control params
-# (e.g. GainEffect automates `gain`).
+# Only automate these numeric Studio properties, when the target exposes them.
 ALLOWED_AUTOMATOR_PROPERTIES = ("volume", "pitch", "gain")
 
 # curve.addAutomationPoint(position, value): `position` must fall within the
@@ -21,26 +18,52 @@ ALLOWED_DRIVER_TYPES = ("parameter", "timeline")
 # and a runaway model from pinning Studio's main thread.
 MAX_POINTS = MAX_AUTOMATION_POINTS
 
-# Automator.addAutomationCurve(parameter) unconditionally CREATES a new
-# curve every time it's called — confirmed live (four separate calls each
-# with one point produced four separate one-point curves, not one curve
-# with four points). It does not dedupe by driver despite what an earlier
-# version of this file's docstrings assumed. Every automation_* tool must
-# therefore look for an existing curve bound to the same driver first (a
-# curve's `relationships.parameter` destination, matched by guid) and only
-# create a new one if none exists — otherwise every incremental call
-# fragments the automation instead of building one curve.
-_FIND_OR_CREATE_CURVE_JS = (
-    "var __curve=null;"
-    "var __crel=automator.relationships.automationCurves;"
-    "var __existing=(__crel&&__crel.destinations)?__crel.destinations:[];"
-    "for(var __i=0;__i<__existing.length;__i++){"
-    "var __prel=__existing[__i].relationships&&__existing[__i].relationships.parameter;"
-    "var __pdest=__prel?__prel.destinations:null;"
-    "var __pobj=(__pdest&&__pdest[0])?__pdest[0]:null;"
-    "if(__pobj&&G(__pobj)===G(drv)){__curve=__existing[__i];break;}}"
-    "if(!__curve){__curve=automator.addAutomationCurve(drv);}"
-)
+# Studio creates another curve every time addAutomationCurve is called. Resolve
+# and validate the driver and existing positions before touching the mixer.
+_ADD_POINTS = """
+var t=L(p.target), timeline=p.driver_type==="timeline";
+var driver=timeline?L(p.driver,"Event"):L(p.driver,["ParameterPreset","GameParameter","ParameterProxy"]);
+var drv=timeline?driver.timeline:(driver.parameter||driver.preset||driver);
+if(!drv || !G(drv))throw Error("Invalid automation driver");
+if(!t.addAutomator||typeof t[p.property]!=="number")throw Error("Expected an automatable numeric property");
+if(timeline){
+  var strip=t.owner&&t.owner.bus?t.owner.bus:t;
+  var track=strip.groupTrack||strip.returnTrack;
+  var event=track?track.event:strip.event;
+  if(G(event)!==G(driver))throw Error("Timeline must belong to the target event");
+}
+var automator=(t.automators||[]).filter(function(a){return a.nameOfPropertyBeingAutomated===p.property;})[0];
+var matches=(automator?automator.automationCurves:[]).filter(function(c){return G(c.parameter)===G(drv);});
+if(matches.length>1)throw Error("Multiple automation curves for this driver; inspect first");
+var curve=matches[0],existing=curve?curve.automationPoints:[],todo=[];
+p.points.forEach(function(pair){
+  if(timeline?pair[0]<0:(pair[0]<drv.minimum||pair[0]>drv.maximum))throw Error("Point outside driver range");
+  var same=existing.filter(function(pt){return pt.position===pair[0];});
+  if(same.length>1 || (same.length && Math.abs(same[0].value-pair[1])>0.00001))
+    throw Error("Point already exists at "+pair[0]+"; inspect the curve");
+  if(!same.length)todo.push(pair);
+});
+var added=[],newAutomator=!automator,newCurve=!curve;
+try{
+  if(!automator)automator=t.addAutomator(p.property);
+  if(!automator)throw Error("Property cannot be automated: "+p.property);
+  if(!curve)curve=automator.addAutomationCurve(drv);
+  if(!curve||G(curve.parameter)!==G(drv))throw Error("Automation curve driver mismatch");
+  todo.forEach(function(pair){
+    var pt=curve.addAutomationPoint(pair[0],pair[1]);
+    if(pt)added.push(pt);
+    if(!pt||Math.abs(pt.position-pair[0])>0.0000001||Math.abs(pt.value-pair[1])>0.00001)
+      throw Error("Automation point read-back failed");
+  });
+  return {guid:G(curve),target:p.target,property:p.property,driver_type:p.driver_type,
+          driver:p.driver,points:p.points.length,added:added.length};
+}catch(err){
+  if(newAutomator&&automator)project.deleteObject(automator);
+  else if(newCurve&&curve)project.deleteObject(curve);
+  else added.reverse().forEach(function(pt){project.deleteObject(pt);});
+  throw err;
+}
+"""
 
 
 def _check_property(prop: str) -> None:
@@ -81,19 +104,18 @@ def register(mcp, client):
         target: str,
         property: str,
         driver: str,
-        points: list,
+        points: list[list[float]],
         driver_type: str = "parameter",
     ) -> dict[str, object]:
         """Bind a property to a curve so it changes as the driver changes —
         e.g. crossfade music layers by automating each layer's `volume`
         against an "Intensity" parameter. Reuses an existing curve for the
         same target/property/driver if one exists (adding these points to
-        it) rather than creating a duplicate — call automation_list first
-        if unsure whether one's already there.
+        it). Repeating an identical point is a no-op. A different value at an occupied position is rejected.
 
         Args:
-            target: Mixer group/bus/VCA/event mixer group {guid} — NOT a
-                    track guid (use mixerGroupGuid, not trackGuid).
+            target: Mixer group/bus/VCA/event mixer group or effect GUID.
+                    For a track use its mixerGroupGuid.
             property: 'volume' | 'pitch' | 'gain'.
             driver: 'parameter:/Name' (parameter-driven) or 'event:/...'
                     (timeline-driven).
@@ -109,44 +131,12 @@ def register(mcp, client):
             )
         pts = _check_points(points)
 
-        # Resolving the driver differs by type: a parameter lookup returns an
-        # object whose `.parameter` is the GameParameter that curves bind to;
-        # a timeline driver is the event's `.timeline`.
-        if driver_type == "parameter":
-            resolve = (
-                "var d=studio.project.lookup(p.driver);"
-                "if(!d)throw new Error('parameter lookup failed: '+p.driver);"
-                "var drv=d.parameter?d.parameter:d;"
-            )
-        else:
-            resolve = (
-                "var d=L(p.driver);"
-                "var drv=d.timeline;"
-                "if(!drv)throw new Error('no timeline on driver: '+p.driver);"
-            )
-
-        # Each item already ends in ';' — join with "" (NOT ","). Joining
-        # semicolon-terminated statements with a comma produces `a;,b;,c;`,
-        # a bare comma at statement position, which is a JS syntax error —
-        # confirmed live: every call with 2+ points failed with "Invalid
-        # JSON response from FMOD Studio" (a parse-time error, caught by
-        # neither our try/catch nor a clean thrown-error response) since
-        # this tool was first written. A single-point call never hit it,
-        # which is how this went undetected this long.
-        call = "".join(f"__curve.addAutomationPoint({pt[0]:g},{pt[1]:g});" for pt in pts)
-        body = (
-            "var t=L(p.target);"
-            "var automator=t.addAutomator?t.addAutomator(p.property):null;"
-            "if(!automator)throw new Error('target has no addAutomator() for property: '+p.property);"
-            + resolve
-            + _FIND_OR_CREATE_CURVE_JS
-            + "if(!__curve)throw new Error('addAutomationCurve failed');"
-            + call
-            + "return {guid:G(__curve),target:p.target,property:p.property,"
-            "driver_type:p.driver_type,driver:p.driver,points:p.points.length};"
-        )
+        if len({pt[0] for pt in pts}) != len(pts):
+            raise ValueError("Provide one automation point per position")
+        if driver_type == "timeline" and any(pt[0] < 0 for pt in pts):
+            raise ValueError("Timeline positions must be non-negative")
         return await client.execute(
-            body,
+            _ADD_POINTS,
             target=target,
             property=property,
             driver=driver,
@@ -174,43 +164,13 @@ def register(mcp, client):
             position: Parameter value or timeline seconds.
             value: Mapped property value.
         """
-        _check_property(property)
-        if driver_type not in ALLOWED_DRIVER_TYPES:
-            raise FmodMCPError(
-                ErrorCode.INVALID_TYPE,
-                f"invalid driver_type {driver_type!r}; use parameter | timeline",
-            )
-        if driver_type == "parameter":
-            resolve = (
-                "var d=studio.project.lookup(p.driver);"
-                "if(!d)throw new Error('parameter lookup failed: '+p.driver);"
-                "var drv=d.parameter?d.parameter:d;"
-            )
-        else:
-            resolve = (
-                "var d=L(p.driver);"
-                "var drv=d.timeline;"
-                "if(!drv)throw new Error('no timeline on driver: '+p.driver);"
-            )
-        body = (
-            "var t=L(p.target);"
-            "var automator=t.addAutomator?t.addAutomator(p.property):null;"
-            "if(!automator)throw new Error('target has no addAutomator() for property: '+p.property);"
-            + resolve
-            + _FIND_OR_CREATE_CURVE_JS
-            + "__curve.addAutomationPoint(p.position,p.value);"
-            + "return {curveGuid:G(__curve),target:p.target,property:p.property,"
-            "driver:p.driver,position:p.position,value:p.value};"
+        response = await automation_add_curve(
+            target, property, driver, [[position, value]], driver_type
         )
-        return await client.execute(
-            body,
-            target=target,
-            property=property,
-            driver=driver,
-            driver_type=driver_type,
-            position=position,
-            value=value,
-        )
+        result = response["result"]
+        result["curveGuid"] = result["guid"]
+        result.update(position=position, value=value)
+        return response
 
     @mcp.tool()
     async def automation_list(target: str, property: str = "volume") -> dict[str, object]:
@@ -224,27 +184,18 @@ def register(mcp, client):
         """
         _check_property(property)
         return await client.execute(
-            "var t=L(p.target);"
-            # addAutomator() silently creates state on an empty strip. Queries must not call it.
-            "var available=!!t.automators;"
-            "var automator=(t.automators||[]).filter(function(a){"
-            "return a.nameOfPropertyBeingAutomated===p.property;})[0];"
-            "if(!automator)return {target:p.target,property:p.property,"
-            "available:available,curves:[]};"
-            "var crel=automator.relationships.automationCurves;"
-            "var curves=(crel&&crel.destinations)?crel.destinations:[];"
-            "var out=[];"
-            "for(var i=0;i<curves.length;i++){"
-            "var prel=curves[i].relationships&&curves[i].relationships.parameter;"
-            "var pdest=prel?prel.destinations:null;"
-            "var pobj=(pdest&&pdest[0])?pdest[0]:null;"
-            "var ptrel=curves[i].relationships&&curves[i].relationships.automationPoints;"
-            "var pts=(ptrel&&ptrel.destinations)?ptrel.destinations:[];"
-            "var ptOut=[];"
-            "for(var j=0;j<pts.length;j++){ptOut.push([pts[j].position,pts[j].value]);}"
-            "ptOut.sort(function(a,b){return a[0]-b[0];});"
-            "out.push({guid:G(curves[i]),driverGuid:pobj?G(pobj):null,points:ptOut});}"
-            "return {target:p.target,property:p.property,available:true,curves:out};",
+            """
+            var t=L(p.target);
+            var automator=(t.automators||[]).filter(function(a){
+              return a.nameOfPropertyBeingAutomated===p.property;
+            })[0];
+            var curves=(automator?automator.automationCurves:[]).map(function(c){
+              var pts=c.automationPoints.map(function(pt){return [pt.position,pt.value];});
+              pts.sort(function(a,b){return a[0]-b[0];});
+              return {guid:G(c),driverGuid:G(c.parameter),points:pts};
+            });
+            return {target:p.target,property:p.property,available:!!t.automators,curves:curves};
+            """,
             target=target,
             property=property,
         )
