@@ -13,7 +13,10 @@ ALLOWED_LIST_TYPES = {
     "MixerVCA",
     "Snapshot",
     "Folder",
-    "Preset",
+    "ParameterPreset",
+    "EventFolder",
+    "BankFolder",
+    "AudioFile",
 }
 
 
@@ -36,8 +39,10 @@ def register(mcp, client):
 
         Args:
             obj_type: Event | Bank | MixerGroup | MixerBus | MixerVCA |
-                      Snapshot | Folder | Preset.
+                      Snapshot | Folder | EventFolder | BankFolder | ParameterPreset | AudioFile.
         """
+        if obj_type == "Preset":
+            obj_type = "ParameterPreset"
         if obj_type not in ALLOWED_LIST_TYPES:
             raise FmodMCPError(ErrorCode.INVALID_TYPE, f"invalid obj_type {obj_type!r}")
         return await client.execute(

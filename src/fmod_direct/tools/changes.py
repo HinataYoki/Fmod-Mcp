@@ -91,7 +91,7 @@ def register(mcp, client):
             EDITS
             + """
         var name=checkedName(p.name);
-        var folder=p.folder?L(p.folder,"EventFolder"):project.workspace.masterEventFolder;
+        var folder=p.folder?L(p.folder,["EventFolder","MasterEventFolder"]):project.workspace.masterEventFolder;
         var owner=p.bank?L(p.bank,"Bank"):null,output=p.bus?bus(p.bus):null;
         var audio=p.audio?L(p.audio,"AudioFile"):null;
         if(folder.items.some(function(i){return N(i) && N(i).toLowerCase()===name.toLowerCase();}))

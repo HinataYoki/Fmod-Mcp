@@ -1,8 +1,8 @@
 # Derived from Daniel Hodgetts' Dans_Fmod_Studio_MCP v0.4.0 (Apache-2.0).
 # Modified for FMOD Direct MCP: explicit client injection, local policies and Studio 2.04.
-from fmod_direct.constants import MAX_NAME_LENGTH, MAX_OBJECTS_READ
+from fmod_direct.constants import MAX_OBJECTS_READ
 from fmod_direct.error_codes import ErrorCode, FmodMCPError
-from fmod_direct.tools._common import js_list
+from fmod_direct.tools._common import check_name, js_list
 
 # Volume is in dB in FMOD Studio's mixer (-80 .. +10).
 VOLUME_MIN, VOLUME_MAX = -80.0, 10.0
@@ -32,15 +32,8 @@ ALLOWED_EFFECTS = {
     "SpatialiserEffect",
     "ObjectSpatialiserEffect",
     "LoudnessMeter",
-    "SendEffect",
+    "MultibandDynamicsEffect",
 }
-
-
-def _check_name(name: str) -> None:
-    if not name or not name.strip():
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "name must not be empty")
-    if len(name) > MAX_NAME_LENGTH:
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, f"name too long ({MAX_NAME_LENGTH} max)")
 
 
 def _check_volume(db: float) -> None:
@@ -61,7 +54,7 @@ def register(mcp, client):
             name: Group name.
             output_target: Optional output bus/group path or {guid}.
         """
-        _check_name(name)
+        check_name(name)
         body = "var g=studio.project.create('MixerGroup');g.name=p.name;"
         if output_target:
             body += "g.output=L(p.output_target);"
@@ -83,7 +76,7 @@ def register(mcp, client):
             target: Group path or {guid}.
         """
         return await client.execute(
-            "var g=L(p.target);var v=null;"
+            "var g=L(p.target,['MixerGroup','EventMixerGroup']);var v=null;"
             "try{v=g.volume;}catch(__e){}"
             "return {guid:G(g),name:N(g),path:P(g),volume:v};",
             target=target,
@@ -97,9 +90,9 @@ def register(mcp, client):
             target: Group path or {guid}.
             name: New name.
         """
-        _check_name(name)
+        check_name(name)
         return await client.execute(
-            "var g=L(p.target);g.name=p.name;return {guid:G(g),name:N(g)};",
+            "var g=L(p.target,['MixerGroup','EventMixerGroup']);g.name=p.name;return {guid:G(g),name:N(g)};",
             target=target,
             name=name,
         )
@@ -114,7 +107,7 @@ def register(mcp, client):
         """
         _check_volume(db)
         return await client.execute(
-            "var g=L(p.target);g.volume=p.db;return {guid:G(g),volume:p.db};",
+            "var g=L(p.target,['MixerGroup','EventMixerGroup']);g.volume=p.db;return {guid:G(g),volume:g.volume};",
             target=target,
             db=db,
         )
@@ -132,7 +125,9 @@ def register(mcp, client):
         if effect not in ALLOWED_EFFECTS:
             raise FmodMCPError(ErrorCode.INVALID_TYPE, f"invalid effect {effect!r}")
         return await client.execute(
-            "var g=L(p.target);var fx=g.effectChain.addEffect(p.effect);return {guid:G(fx)};",
+            "var g=L(p.target);if(!g.effectChain || !project.model[p.effect])throw Error('Unsupported effect or strip');"
+            "var fx=g.effectChain.addEffect(p.effect);"
+            "if(!fx||fx.entity!==p.effect)throw Error('Effect creation failed');return {guid:G(fx)};",
             target=target,
             effect=effect,
         )
@@ -172,7 +167,7 @@ def register(mcp, client):
         """
         _check_volume(db)
         return await client.execute(
-            "var mb=studio.project.workspace.mixer.masterBus;mb.volume=p.db;return {volume:p.db};",
+            "var mb=studio.project.workspace.mixer.masterBus;mb.volume=p.db;return {volume:mb.volume};",
             db=db,
         )
 
@@ -185,7 +180,7 @@ def register(mcp, client):
         Args:
             name: VCA name.
         """
-        _check_name(name)
+        check_name(name)
         return await client.execute(
             "var v=studio.project.create('MixerVCA');v.name=p.name;return {guid:G(v),name:N(v)};",
             name=name,
@@ -206,7 +201,7 @@ def register(mcp, client):
             target: vca:/ path or {guid}.
         """
         return await client.execute(
-            "var v=L(p.target);var vol=null;try{vol=v.volume;}catch(__e){}"
+            "var v=L(p.target,'MixerVCA');var vol=null;try{vol=v.volume;}catch(__e){}"
             "return {guid:G(v),name:N(v),volume:vol};",
             target=target,
         )
@@ -221,7 +216,7 @@ def register(mcp, client):
         """
         _check_volume(db)
         return await client.execute(
-            "var v=L(p.target);v.volume=p.db;return {guid:G(v),volume:p.db};",
+            "var v=L(p.target,'MixerVCA');v.volume=p.db;return {guid:G(v),volume:v.volume};",
             target=target,
             db=db,
         )
@@ -270,7 +265,7 @@ def register(mcp, client):
             return_name: Name for the new return track.
             level_db: Send level in dB (-80..+10, default 0).
         """
-        _check_name(return_name)
+        check_name(return_name)
         _check_volume(level_db)
         return await client.execute(
             "var e=L(p.event_target);var g=L(p.source_group_target);"

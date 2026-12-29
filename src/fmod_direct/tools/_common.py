@@ -8,7 +8,24 @@ the same capped, mapped result shape:
 instead of leaking raw ManagedObjects into JSON.stringify.
 """
 
-from fmod_direct.constants import MAX_OBJECTS_READ, MAX_SOUNDS_READ
+from fmod_direct.constants import MAX_NAME_LENGTH, MAX_OBJECTS_READ, MAX_SOUNDS_READ
+from fmod_direct.error_codes import ErrorCode, FmodMCPError
+
+
+def check_name(name: str, *, path_segment: bool = True) -> None:
+    """Reject invalid object names before Studio creates or moves anything."""
+    if (
+        not name
+        or name.strip() != name
+        or len(name) > MAX_NAME_LENGTH
+        or any(ord(c) < 32 for c in name)
+    ):
+        raise FmodMCPError(
+            ErrorCode.VALUE_OUT_OF_RANGE,
+            f"Use a nonblank trimmed name, at most {MAX_NAME_LENGTH} characters",
+        )
+    if path_segment and ("/" in name or "\\" in name or name in (".", "..")):
+        raise FmodMCPError(ErrorCode.INVALID_PARAMETER, "Use a single name, not a path")
 
 
 def js_list(expr: str, cap: int = MAX_OBJECTS_READ) -> str:

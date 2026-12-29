@@ -11,7 +11,9 @@ def register(mcp, client):
         Args:
             target: event:/ path or {guid}.
         """
-        return await client.execute("var o=L(p.target);o.play();return {guid:G(o)};", target=target)
+        return await client.execute(
+            "var o=L(p.target,['Event','Snapshot']);o.play();return {guid:G(o)};", target=target
+        )
 
     @mcp.tool()
     async def event_stop(target: str, immediate: bool = True) -> dict[str, object]:
@@ -24,7 +26,7 @@ def register(mcp, client):
                        one-shot tails play out before stopping.
         """
         body = (
-            "var o=L(p.target);"
+            "var o=L(p.target,['Event','Snapshot']);"
             "if(p.immediate){o.stopImmediate();}else{o.stopNonImmediate();}"
             "return {guid:G(o)};"
         )
@@ -38,7 +40,8 @@ def register(mcp, client):
             target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var o=L(p.target);o.togglePause();return {guid:G(o)};", target=target
+            "var o=L(p.target,['Event','Snapshot']);o.togglePause();return {guid:G(o)};",
+            target=target,
         )
 
     @mcp.tool()
@@ -50,7 +53,7 @@ def register(mcp, client):
             target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var o=L(p.target);o.keyOff();return {guid:G(o)};", target=target
+            "var o=L(p.target,['Event','Snapshot']);o.keyOff();return {guid:G(o)};", target=target
         )
 
     @mcp.tool()
@@ -63,7 +66,8 @@ def register(mcp, client):
             target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var o=L(p.target);o.returnToStart();return {guid:G(o)};", target=target
+            "var o=L(p.target,['Event','Snapshot']);o.returnToStart();return {guid:G(o)};",
+            target=target,
         )
 
     @mcp.tool()
@@ -76,7 +80,7 @@ def register(mcp, client):
             target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var o=L(p.target);var pos=null;"
+            "var o=L(p.target,['Event','Snapshot']);var pos=null;"
             "try{pos=o.getPlayheadPosition(o.timeline);}catch(__e){}"
             "return {guid:G(o),isPlaying:!!o.isPlaying(),isPaused:!!o.isPaused(),"
             "isStopping:!!o.isStopping(),playheadPosition:pos};",

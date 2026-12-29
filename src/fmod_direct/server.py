@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import inspect
 import json
 import sys
 from pathlib import Path
@@ -95,6 +96,27 @@ READ = frozenset(
 DISK = frozenset({"project_save", "project_build", "audio_import"})
 
 
+class DirectServer(FastMCP):
+    """Match advertised argument names to the actual handler before SDK defaults apply."""
+
+    def __init__(self, *args, **kwargs):
+        self.tool_fields = {}
+        super().__init__(*args, **kwargs)
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.inputSchema["additionalProperties"] = False
+        return tools
+
+    async def call_tool(self, name, arguments):
+        if name in self.tool_fields:
+            unknown = set(arguments or {}) - self.tool_fields[name]
+            if unknown:
+                raise ValueError(f"Unknown arguments for {name}: {', '.join(sorted(unknown))}")
+        return await super().call_tool(name, arguments)
+
+
 class Catalog:
     """Enforce tool access at registration rather than trusting client hints."""
 
@@ -115,6 +137,7 @@ class Catalog:
             hints = ToolAnnotations(
                 readOnlyHint=read, destructiveHint=not read, openWorldHint=False
             )
+            self.server.tool_fields[name] = frozenset(inspect.signature(function).parameters)
             self.server.add_tool(function, annotations=hints)
             return function
 
@@ -122,7 +145,7 @@ class Catalog:
 
 
 def make_server(settings: Settings):
-    server = FastMCP(
+    server = DirectServer(
         "FMOD Direct",
         log_level="WARNING",
         instructions=(

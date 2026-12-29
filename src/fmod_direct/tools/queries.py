@@ -206,7 +206,7 @@ def register(mcp, client):
         var differences=[];
         p.expected.forEach(function(spec){
           var e=project.lookup(spec.path);
-          if(!e || !e.isOfType("Event")){
+          if(!e || e.entity!=="Event"){
             differences.push({path:spec.path,field:"event",actual:null});return;
           }
           var row=summary(e);

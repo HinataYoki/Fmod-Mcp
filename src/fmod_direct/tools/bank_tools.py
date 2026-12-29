@@ -1,15 +1,7 @@
 # Derived from Daniel Hodgetts' Dans_Fmod_Studio_MCP v0.4.0 (Apache-2.0).
 # Modified for FMOD Direct MCP: explicit client injection, local policies and Studio 2.04.
-from fmod_direct.constants import MAX_NAME_LENGTH, MAX_OBJECTS_READ
-from fmod_direct.error_codes import ErrorCode, FmodMCPError
-from fmod_direct.tools._common import js_list
-
-
-def _check_name(name: str) -> None:
-    if not name or not name.strip():
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "name must not be empty")
-    if len(name) > MAX_NAME_LENGTH:
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, f"name too long ({MAX_NAME_LENGTH} max)")
+from fmod_direct.constants import MAX_OBJECTS_READ
+from fmod_direct.tools._common import check_name, js_list
 
 
 def register(mcp, client):
@@ -21,8 +13,9 @@ def register(mcp, client):
         Args:
             name: Bank name. Note: the "Master" bank always exists already.
         """
-        _check_name(name)
+        check_name(name)
         return await client.execute(
+            "if(project.lookup('bank:/'+p.name))throw Error('Bank name already in use');"
             "var b=studio.project.create('Bank');b.name=p.name;"
             "return {guid:G(b),name:N(b),path:P(b)};",
             name=name,
@@ -43,7 +36,7 @@ def register(mcp, client):
             target: bank:/ path or {guid}.
         """
         return await client.execute(
-            "var b=L(p.target);return {guid:G(b),name:N(b),path:P(b)};", target=target
+            "var b=L(p.target,'Bank');return {guid:G(b),name:N(b),path:P(b)};", target=target
         )
 
     @mcp.tool()
@@ -54,9 +47,9 @@ def register(mcp, client):
             target: bank:/ path or {guid}.
             name: New name.
         """
-        _check_name(name)
+        check_name(name)
         return await client.execute(
-            "var b=L(p.target);b.name=p.name;return {guid:G(b),name:N(b),path:P(b)};",
+            "var b=L(p.target,'Bank');b.name=p.name;return {guid:G(b),name:N(b),path:P(b)};",
             target=target,
             name=name,
         )
@@ -70,8 +63,9 @@ def register(mcp, client):
             event_target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var b=L(p.bank_target);var e=L(p.event_target);"
-            "e.relationships.banks.add(b);return true;",
+            "var b=L(p.bank_target,'Bank');var e=L(p.event_target,'Event');"
+            "if(!e.banks.some(function(k){return G(k)===G(b);}))e.relationships.banks.add(b);"
+            "if(!e.banks.some(function(k){return G(k)===G(b);}))throw Error('Bank assignment failed');return true;",
             bank_target=bank_target,
             event_target=event_target,
         )
@@ -85,8 +79,9 @@ def register(mcp, client):
             event_target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var b=L(p.bank_target);var e=L(p.event_target);"
-            "e.relationships.banks.remove(b);return true;",
+            "var b=L(p.bank_target,'Bank');var e=L(p.event_target,'Event');"
+            "if(e.banks.some(function(k){return G(k)===G(b);}))e.relationships.banks.remove(b);"
+            "if(e.banks.some(function(k){return G(k)===G(b);}))throw Error('Bank removal failed');return true;",
             bank_target=bank_target,
             event_target=event_target,
         )
@@ -100,7 +95,7 @@ def register(mcp, client):
         """
         expr = (
             "(function(){"
-            "var b=L(p.bank_target);"
+            "var b=L(p.bank_target,'Bank');"
             "var events=studio.project.model.Event.findInstances()||[];"
             "var out=[];"
             "for(var i=0;i<events.length;i++){"

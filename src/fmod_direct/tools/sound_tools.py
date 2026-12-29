@@ -4,9 +4,9 @@ import os
 import struct
 import wave
 
-from fmod_direct.constants import MAX_NAME_LENGTH
 from fmod_direct.error_codes import ErrorCode, FmodMCPError
 from fmod_direct.path_safety import safe_path
+from fmod_direct.tools._common import check_name
 
 # Supported audio import formats + instrument types. Both validated up front
 # so a typo fails fast with a typed error instead of an opaque Studio message.
@@ -109,7 +109,7 @@ def register(mcp, client):
         return await client.execute_long(
             "var a=studio.project.importAudioFile(p.file_path);"
             "if(!a)throw new Error('Failed to import audio file: '+p.file_path);"
-            "return {guid:G(a),name:N(a),path:P(a)};",
+            "return {guid:G(a),name:N(a)||a.assetPath.split('/').pop(),path:P(a)};",
             file_path=resolved_path,
         )
 
@@ -136,15 +136,15 @@ def register(mcp, client):
         """
         if sound_type not in ALLOWED_SOUND_TYPES:
             raise FmodMCPError(ErrorCode.INVALID_TYPE, f"invalid sound_type {sound_type!r}")
-        if length < 0:
-            raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "length must be >= 0")
+        if start < 0 or length < 0:
+            raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "start and length must be >= 0")
         body = (
             "var e=L(p.event_target,'Event');var t=L(p.track_target);"
             "if(!t.event||G(t.event)!==G(e))throw Error('Track does not belong to this event');"
             "var inst=t.addSound(e.timeline,p.sound_type,p.start,p.length);"
         )
         if name:
-            _check_instrument_name(name)
+            check_name(name, path_segment=False)
             body += "inst.name=p.name;"
         body += "return {guid:G(inst),name:N(inst)};"
         return await client.execute(
@@ -170,7 +170,7 @@ def register(mcp, client):
             raise FmodMCPError(ErrorCode.INVALID_TYPE, f"invalid sound_type {sound_type!r}")
         body = "var s=studio.project.create(p.sound_type);"
         if name:
-            _check_instrument_name(name)
+            check_name(name, path_segment=False)
             body += "s.name=p.name;"
         body += "return {guid:G(s),name:N(s)};"
         return await client.execute(body, sound_type=sound_type, name=name)
@@ -210,7 +210,9 @@ def register(mcp, client):
             owner: Owner MultiSound/Scatterer {guid}.
         """
         return await client.execute(
-            "var s=L(p.target);var o=L(p.owner);s.owner=o;"
+            "var s=L(p.target,'SingleSound');var o=L(p.owner,['MultiSound','SoundScatterer']);"
+            "if(s.audioTrack || (s.owner && G(s.owner)!==G(o)))throw Error('Sound already has a different owner or track');"
+            "s.owner=o;"
             "var actual=s.owner;"
             "if(!actual||G(actual)!==G(o))throw new Error("
             "'owner assignment did not take effect on '+p.target+'.');"
@@ -227,9 +229,9 @@ def register(mcp, client):
             target: Instrument {guid} or path.
             name: New name.
         """
-        _check_instrument_name(name)
+        check_name(name, path_segment=False)
         return await client.execute(
-            "var s=L(p.target);s.name=p.name;return {guid:G(s),name:N(s)};",
+            "var s=L(p.target);if(!s.isOfType('Sound'))throw Error('Expected an instrument');s.name=p.name;return {guid:G(s),name:N(s)};",
             target=target,
             name=name,
         )
@@ -246,17 +248,10 @@ def register(mcp, client):
             target: Instrument {guid} or path.
         """
         return await client.execute(
-            "var s=L(p.target);var af=s.audioFile;"
+            "var s=L(p.target);if(!s.isOfType('Sound'))throw Error('Expected an instrument');var af=s.audioFile;"
             "return {guid:G(s),name:N(s),path:P(s),"
             "hasAudioFile:!!af,"
             "audioFileGuid:af?G(af):null,"
             "audioFileName:af?P(af):null};",
             target=target,
         )
-
-
-def _check_instrument_name(name: str) -> None:
-    if not name or not name.strip():
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "instrument name must not be empty")
-    if len(name) > MAX_NAME_LENGTH:
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, f"name too long ({MAX_NAME_LENGTH} max)")

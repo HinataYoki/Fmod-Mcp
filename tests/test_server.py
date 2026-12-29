@@ -36,6 +36,7 @@ async def test_modes_are_distinct(tmp_path):
         for tool in tools:
             assert tool.annotations.readOnlyHint == (tool.name in READ)
             assert tool.outputSchema and tool.inputSchema
+            assert tool.inputSchema["additionalProperties"] is False
             assert not tool.name.endswith("_delete") and "eval" not in tool.name
     assert names["inspect"] == READ
     assert names["edit"] > READ and "event_create" in names["edit"]
@@ -51,6 +52,8 @@ async def test_real_stdio_startup_needs_no_studio():
         assert {tool.name for tool in (await session.list_tools()).tools} == READ
         denied = await session.call_tool("event_create", {"name": "Sample"})
         assert denied.isError
+        extra = await session.call_tool("fmod_studio_guide", {"secton": "delivery"})
+        assert extra.isError and "secton" in extra.content[0].text
 
 
 @pytest.mark.parametrize(
@@ -102,6 +105,20 @@ async def test_schema_rejections_precede_any_connection(tmp_path, monkeypatch):
     directory.mkdir()
     for name, args in [
         ("audio_import", {"file_path": str(directory)}),
+        ("event_create", {"name": "Test", "bank_path": "bank:/SFX"}),
+        ("bank_create", {"name": "wrong/path"}),
+        ("snapshot_create", {"name": " leading"}),
+        ("event_set_name", {"target": "event:/Test", "name": "New\nName"}),
+        (
+            "sound_add_to_track",
+            {
+                "event_target": "event:/Test",
+                "track_target": "id",
+                "sound_type": "SingleSound",
+                "start": -0.1,
+            },
+        ),
+        ("event_set_volume", {"target": "event:/Hit", "db": -2, "apply": False}),
         ("event_spatializer", {"event_target": "event:/Test", "minimum": 2, "maximum": 1}),
         ("project_build", {"banks": [], "platforms": ["Desktop"]}),
         ("project_save", {"confirm_project": str(tmp_path / "other.fspro")}),

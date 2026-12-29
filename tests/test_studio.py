@@ -80,6 +80,16 @@ async def test_unsaved_event_and_conflict(project):
         event = (await call("event_create", name=label))["result"]
         guid = event["guid"]
         assert event["name"] == label
+        for wrong in (
+            "bank_rename",
+            "marker_rename",
+            "sound_set_name",
+            "snapshot_rename",
+            "mixer_group_rename",
+        ):
+            with pytest.raises(RuntimeError, match="Expected"):
+                await call(wrong, target=guid, name="wrong")
+        assert (await call("event_info", target=guid))["result"]["name"] == label
         edit = [{"target": guid, "volume_db": -4.25, "max_voices": 8}]
         stale = await call("event_changes_preview", changes=edit)
         await call("event_set_volume", target=guid, db=-6)

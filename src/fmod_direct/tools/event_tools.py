@@ -1,15 +1,8 @@
 # Derived from Daniel Hodgetts' Dans_Fmod_Studio_MCP v0.4.0 (Apache-2.0).
 # Modified for FMOD Direct MCP: explicit client injection, local policies and Studio 2.04.
-from fmod_direct.constants import MAX_NAME_LENGTH, MAX_OBJECTS_READ
+from fmod_direct.constants import MAX_OBJECTS_READ
 from fmod_direct.error_codes import ErrorCode, FmodMCPError
-from fmod_direct.tools._common import js_info, js_list
-
-
-def _check_name(name: str) -> None:
-    if not name or not name.strip():
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "name must not be empty")
-    if len(name) > MAX_NAME_LENGTH:
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, f"name too long ({MAX_NAME_LENGTH} max)")
+from fmod_direct.tools._common import check_name, js_info, js_list
 
 
 def register(mcp, client):
@@ -22,7 +15,7 @@ def register(mcp, client):
             target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var o=L(p.target);var mx=null;"
+            "var o=L(p.target,'Event');var mx=null;"
             "try{mx=o.automatableProperties?o.automatableProperties.maxVoices:null;}catch(__e){}"
             "return {guid:G(o),name:N(o),path:P(o),maxVoices:mx};",
             target=target,
@@ -42,7 +35,7 @@ def register(mcp, client):
         Args:
             target: A path (event:/...) or {guid}.
         """
-        return await client.execute(js_info("L(p.target)"), target=target)
+        return await client.execute(js_info("L(p.target,'Event')"), target=target)
 
     @mcp.tool()
     async def event_set_name(target: str, name: str) -> dict[str, object]:
@@ -52,9 +45,10 @@ def register(mcp, client):
             target: event:/ path or {guid}.
             name: New name.
         """
-        _check_name(name)
+        check_name(name)
         return await client.execute(
-            "var o=L(p.target,'Event');o.name=p.name;return {guid:G(o),name:N(o),path:P(o)};",
+            "var o=L(p.target,'Event');if(o.folder.items.some(function(i){return G(i)!==G(o)&&N(i)&&N(i).toLowerCase()===p.name.toLowerCase();}))throw Error('Event name already in use');"
+            "o.name=p.name;return {guid:G(o),name:N(o),path:P(o)};",
             target=target,
             name=name,
         )
@@ -68,8 +62,12 @@ def register(mcp, client):
             folder: event:/ folder path or {guid}.
         """
         return await client.execute(
-            "var o=L(p.target,'Event');o.folder=p.folder==='event:/'?project.workspace.masterEventFolder:"
-            "L(p.folder,'EventFolder');return {guid:G(o),path:P(o)};",
+            """var o=L(p.target,"Event"),folder=L(p.folder,["EventFolder","MasterEventFolder"]);
+            if(folder.items.some(function(i){return G(i)!==G(o) && N(i) && N(i).toLowerCase()===N(o).toLowerCase();}))
+              throw Error("Event name already in use in destination folder");
+            o.folder=folder;
+            if(G(o.folder)!==G(folder))throw Error("Event folder change failed");
+            return {guid:G(o),path:P(o)};""",
             target=target,
             folder=folder,
         )
@@ -89,7 +87,8 @@ def register(mcp, client):
             target: event:/ path or {guid}.
             name: Optional mixer-group name for the track ("Audio 1" by default).
         """
-        _check_name(name) if name else None
+        if name is not None:
+            check_name(name, path_segment=False)
         body = "var e=L(p.target,'Event');var t=e.addGroupTrack();"
         if name:
             body += "t.mixerGroup.name=p.name;"
@@ -105,7 +104,7 @@ def register(mcp, client):
             include_master: Whether to include the event's master track (True).
         """
         return await client.execute(
-            "var e=L(p.target);var out=[];"
+            "var e=L(p.target,'Event');var out=[];"
             "var rel=e.relationships.groupTracks;"
             "var arr=(rel&&rel.destinations)?rel.destinations:[];"
             "for(var i=0;i<arr.length;i++){"
@@ -131,7 +130,7 @@ def register(mcp, client):
         if position < 0:
             raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "position must be >= 0")
         return await client.execute(
-            "var o=L(p.target);o.timeline.setCursorPosition(p.position);return {position:p.position};",
+            "var o=L(p.target,'Event');o.timeline.setCursorPosition(p.position);return {position:o.timeline.getCursorPosition()};",
             target=target,
             position=position,
         )

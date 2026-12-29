@@ -1,30 +1,10 @@
 # Derived from Daniel Hodgetts' Dans_Fmod_Studio_MCP v0.4.0 (Apache-2.0).
 # Modified for FMOD Direct MCP: explicit client injection, local policies and Studio 2.04.
-from fmod_direct.constants import MAX_NAME_LENGTH
 from fmod_direct.error_codes import ErrorCode, FmodMCPError
+from fmod_direct.tools._common import check_name
 
 # FMOD's project.regionLoopMode enum (scripting-api-reference-project.html).
 ALLOWED_LOOP_MODES = {"None", "Looping", "Magnet"}
-
-# Entity names for a marker track's child object types
-# (scripting-api-reference-project-model-track.html /
-# -project-model-triggerable.html). marker_list tries each individually so
-# one entity name changing in a future FMOD version drops that one type
-# instead of failing the whole listing.
-MARKER_ENTITY_TYPES = (
-    "NamedMarker",
-    "LoopRegion",
-    "SustainPoint",
-    "TransitionMarker",
-    "TransitionRegion",
-)
-
-
-def _check_name(name: str) -> None:
-    if not name or not name.strip():
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "name must not be empty")
-    if len(name) > MAX_NAME_LENGTH:
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, f"name too long ({MAX_NAME_LENGTH} max)")
 
 
 def _check_position(position: float) -> None:
@@ -51,7 +31,7 @@ def register(mcp, client):
             target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var e=L(p.target);"
+            "var e=L(p.target,'Event');"
             "var rel=e.relationships.markerTracks;"
             "var existing=(rel&&rel.destinations)?rel.destinations:[];"
             "if(existing.length>0){return {guid:G(existing[0]),reused:true};}"
@@ -71,10 +51,10 @@ def register(mcp, client):
             name: Marker name.
             position: Timeline position in seconds (>= 0).
         """
-        _check_name(name)
+        check_name(name, path_segment=False)
         _check_position(position)
         return await client.execute(
-            "var t=L(p.track_target);"
+            "var t=L(p.track_target,'MarkerTrack');"
             "var mrel=t.relationships&&t.relationships.markers;"
             "var existing=(mrel&&mrel.destinations)?mrel.destinations:[];"
             "for(var i=0;i<existing.length;i++){"
@@ -109,13 +89,13 @@ def register(mcp, client):
             length: Region length in seconds (> 0).
             loop_mode: None | Looping | Magnet (default Looping).
         """
-        _check_name(name)
+        check_name(name, path_segment=False)
         _check_position(position)
         _check_length(length)
         if loop_mode not in ALLOWED_LOOP_MODES:
             raise FmodMCPError(ErrorCode.INVALID_TYPE, f"invalid loop_mode {loop_mode!r}")
         return await client.execute(
-            "var t=L(p.track_target);"
+            "var t=L(p.track_target,'MarkerTrack');"
             "var mrel=t.relationships&&t.relationships.markers;"
             "var existing=(mrel&&mrel.destinations)?mrel.destinations:[];"
             "for(var i=0;i<existing.length;i++){"
@@ -146,7 +126,7 @@ def register(mcp, client):
         """
         _check_position(position)
         return await client.execute(
-            "var t=L(p.track_target);var s=t.addSustainPoint(p.position);return {guid:G(s)};",
+            "var t=L(p.track_target,'MarkerTrack');var s=t.addSustainPoint(p.position);return {guid:G(s)};",
             track_target=track_target,
             position=position,
         )
@@ -166,7 +146,8 @@ def register(mcp, client):
         """
         _check_position(position)
         return await client.execute(
-            "var t=L(p.track_target);var d=L(p.destination_target);"
+            "var t=L(p.track_target,'MarkerTrack');var d=L(p.destination_target,['NamedMarker','LoopRegion']);"
+            "if(!d.markerTrack || G(d.markerTrack.event)!==G(t.event))throw Error('Destination belongs to another event');"
             "var m=t.addTransitionMarker(p.position,d);return {guid:G(m)};",
             track_target=track_target,
             position=position,
@@ -189,7 +170,8 @@ def register(mcp, client):
         _check_position(position)
         _check_length(length)
         return await client.execute(
-            "var t=L(p.track_target);var d=L(p.destination_target);"
+            "var t=L(p.track_target,'MarkerTrack');var d=L(p.destination_target,['NamedMarker','LoopRegion']);"
+            "if(!d.markerTrack || G(d.markerTrack.event)!==G(t.event))throw Error('Destination belongs to another event');"
             "var r=t.addTransitionRegion(p.position,p.length,d);"
             "return {guid:G(r)};",
             track_target=track_target,
@@ -206,20 +188,15 @@ def register(mcp, client):
         Args:
             track_target: Marker track {guid} from event_add_marker_track.
         """
-        types_js = ",".join(f"'{t}'" for t in MARKER_ENTITY_TYPES)
-        body = (
-            f"var t=L(p.track_target);var types=[{types_js}];var out=[];"
-            "for(var i=0;i<types.length;i++){"
-            "try{"
-            "var cls=studio.project.model[types[i]];"
-            "if(!cls)continue;"
-            "var arr=cls.findInstances({searchContext:t})||[];"
-            "for(var j=0;j<arr.length&&out.length<200;j++){"
-            "out.push({guid:G(arr[j]),name:N(arr[j]),position:arr[j].position,length:arr[j].length,markerType:types[i]});}"
-            "}catch(__e){}}"
-            "return out;"
+        return await client.execute(
+            """
+            var track=L(p.track_target,'MarkerTrack');
+            return track.markers.slice(0,200).map(function(m){
+              return {guid:G(m),name:N(m),position:m.position,length:m.length,markerType:m.entity};
+            });
+            """,
+            track_target=track_target,
         )
-        return await client.execute(body, track_target=track_target)
 
     @mcp.tool()
     async def marker_rename(target: str, name: str) -> dict[str, object]:
@@ -229,9 +206,9 @@ def register(mcp, client):
             target: Marker/region {guid}.
             name: New name.
         """
-        _check_name(name)
+        check_name(name, path_segment=False)
         return await client.execute(
-            "var o=L(p.target);o.name=p.name;return {guid:G(o),name:N(o)};",
+            "var o=L(p.target,['NamedMarker','LoopRegion']);o.name=p.name;return {guid:G(o),name:N(o)};",
             target=target,
             name=name,
         )
@@ -247,7 +224,8 @@ def register(mcp, client):
         """
         _check_position(position)
         return await client.execute(
-            "var o=L(p.target);o.position=p.position;return {guid:G(o),position:p.position};",
+            "var o=L(p.target,['NamedMarker','LoopRegion','SustainPoint','TransitionMarker','TransitionRegion']);"
+            "o.position=p.position;return {guid:G(o),position:o.position};",
             target=target,
             position=position,
         )
@@ -265,8 +243,8 @@ def register(mcp, client):
         _check_position(position)
         _check_length(length)
         return await client.execute(
-            "var o=L(p.target);o.position=p.position;o.length=p.length;"
-            "return {guid:G(o),position:p.position,length:p.length};",
+            "var o=L(p.target,['LoopRegion','TransitionRegion']);o.position=p.position;o.length=p.length;"
+            "return {guid:G(o),position:o.position,length:o.length};",
             target=target,
             position=position,
             length=length,

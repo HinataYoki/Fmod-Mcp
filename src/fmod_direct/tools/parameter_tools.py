@@ -1,7 +1,7 @@
 # Derived from Daniel Hodgetts' Dans_Fmod_Studio_MCP v0.4.0 (Apache-2.0).
 # Modified for FMOD Direct MCP: explicit client injection, local policies and Studio 2.04.
-from fmod_direct.constants import MAX_NAME_LENGTH
 from fmod_direct.error_codes import ErrorCode, FmodMCPError
+from fmod_direct.tools._common import check_name
 
 # The FMOD scripting API distinguishes game parameters (set by the game at
 # runtime) from the automation curves on a timeline. These are the documented
@@ -19,13 +19,6 @@ ALLOWED_PARAM_TYPES = {
     "EventConeAngle",
     "EventOrientation",
 }
-
-
-def _check_name(name: str) -> None:
-    if not name or not name.strip():
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "name must not be empty")
-    if len(name) > MAX_NAME_LENGTH:
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, f"name too long ({MAX_NAME_LENGTH} max)")
 
 
 def register(mcp, client):
@@ -55,7 +48,7 @@ def register(mcp, client):
             max: Maximum value (default 1).
             labels: Required, ordered nonempty labels for UserEnumeration.
         """
-        _check_name(name)
+        check_name(name)
         if param_type == "UserEnumeration":
             if not labels or len(set(labels)) != len(labels) or not all(v.strip() for v in labels):
                 raise ValueError("UserEnumeration requires distinct non-empty labels")
@@ -65,7 +58,7 @@ def register(mcp, client):
         if param_type not in ALLOWED_PARAM_TYPES:
             raise FmodMCPError(ErrorCode.INVALID_TYPE, f"invalid param_type {param_type!r}")
         return await client.execute(
-            "var e=L(p.event_target);"
+            "var e=L(p.event_target,'Event');"
             "var existing=(e.getParameterPresets?e.getParameterPresets():[])||[];"
             "function pname(item){var rel=item.relationships&&item.relationships.presetOwner;"
             "var dest=rel?rel.destinations:null;return (dest&&dest[0])?N(dest[0]):null;}"
@@ -101,7 +94,7 @@ def register(mcp, client):
             event_target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var e=L(p.event_target);"
+            "var e=L(p.event_target,'Event');"
             "var ps=(e.getParameterPresets?e.getParameterPresets():[])||[];"
             "var out=[];"
             "for(var i=0;i<ps.length;i++){"
@@ -124,7 +117,7 @@ def register(mcp, client):
             value: Initial value.
         """
         return await client.execute(
-            "var e=L(p.event_target);"
+            "var e=L(p.event_target,'Event');"
             "var ps=(e.getParameterPresets?e.getParameterPresets():[])||[];"
             "function pname(item){var rel=item.relationships&&item.relationships.presetOwner;"
             "var dest=rel?rel.destinations:null;return (dest&&dest[0])?N(dest[0]):null;}"
@@ -155,7 +148,7 @@ def register(mcp, client):
                 "labels must be a non-empty list of strings",
             )
         return await client.execute(
-            "var e=L(p.event_target);"
+            "var e=L(p.event_target,'Event');"
             "var ps=(e.getParameterPresets?e.getParameterPresets():[])||[];"
             "function pname(item){var rel=item.relationships&&item.relationships.presetOwner;"
             "var dest=rel?rel.destinations:null;return (dest&&dest[0])?N(dest[0]):null;}"

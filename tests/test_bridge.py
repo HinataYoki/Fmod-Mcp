@@ -76,7 +76,7 @@ async def test_local_socket_handles_delayed_response(tmp_path):
         writer.write(b"log(): greeting\r\n\0")
         await writer.drain()
         await asyncio.sleep(0.35)
-        writer.write(response(request[0], {"ok": True}))
+        writer.write(response(request[0], {"ok": True}, project=request[1]))
         await writer.drain()
         writer.close()
 
@@ -101,3 +101,40 @@ async def test_write_timeout_never_retries(monkeypatch):
     with pytest.raises(RuntimeError, match="Outcome unknown"):
         await client._run("return true;", {}, 0.02)
     assert len(attempts) == 1
+
+
+@pytest.mark.parametrize("project", [None, "", 42, "other.fspro"])
+async def test_reply_must_identify_the_bound_project(tmp_path, project):
+    reader = asyncio.StreamReader()
+    reader.feed_data(response(project=project))
+    with pytest.raises(RuntimeError, match="project"):
+        await receive(reader, "1", tmp_path / "Demo.fspro")
+
+
+async def test_lock_covers_other_clients_and_releases_after_failure(monkeypatch):
+    async with await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0) as listener:
+        settings = Settings(port=listener.sockets[0].getsockname()[1])
+        first, second = StudioClient(settings), StudioClient(settings)
+        started = asyncio.Event()
+        end = asyncio.Event()
+
+        async def hold(*args):
+            started.set()
+            await end.wait()
+            raise ConnectionError("closed")
+
+        async def finish(*args):
+            return {"result": True}
+
+        monkeypatch.setattr(first, "_exchange", hold)
+        monkeypatch.setattr(second, "_exchange", finish)
+        task = asyncio.create_task(first.execute("return true;"))
+        await asyncio.wait_for(started.wait(), 2)
+        try:
+            with pytest.raises(RuntimeError, match="Another local MCP"):
+                await second.execute("return true;")
+        finally:
+            end.set()
+            with pytest.raises(ConnectionError):
+                await task
+        assert (await second.execute("return true;"))["result"]

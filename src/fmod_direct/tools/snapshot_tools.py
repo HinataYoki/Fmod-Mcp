@@ -1,16 +1,7 @@
 # Derived from Daniel Hodgetts' Dans_Fmod_Studio_MCP v0.4.0 (Apache-2.0).
 # Modified for FMOD Direct MCP: explicit client injection, local policies and Studio 2.04.
-from fmod_direct.constants import MAX_NAME_LENGTH, MAX_OBJECTS_READ
-from fmod_direct.error_codes import ErrorCode, FmodMCPError
-from fmod_direct.tools._common import js_list
-
-
-def _check_name(name: str) -> None:
-    if not name or not name.strip():
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, "name must not be empty")
-    if len(name) > MAX_NAME_LENGTH:
-        raise FmodMCPError(ErrorCode.VALUE_OUT_OF_RANGE, f"name too long ({MAX_NAME_LENGTH} max)")
-
+from fmod_direct.constants import MAX_OBJECTS_READ
+from fmod_direct.tools._common import check_name, js_list
 
 _SNAPSHOT_FIND = "studio.project.model.Snapshot.findInstances()"
 
@@ -31,7 +22,7 @@ def register(mcp, client):
         Args:
             name: Snapshot name.
         """
-        _check_name(name)
+        check_name(name)
         return await client.execute(
             "var s=studio.project.create('Snapshot');s.name=p.name;"
             "return {guid:G(s),name:N(s),path:P(s)};",
@@ -51,7 +42,7 @@ def register(mcp, client):
             target: snapshot:/ path or {guid}.
         """
         return await client.execute(
-            "var s=L(p.target);return {guid:G(s),name:N(s),path:P(s)};",
+            "var s=L(p.target,'Snapshot');return {guid:G(s),name:N(s),path:P(s)};",
             target=target,
         )
 
@@ -63,9 +54,9 @@ def register(mcp, client):
             target: snapshot:/ path or {guid}.
             name: New name.
         """
-        _check_name(name)
+        check_name(name)
         return await client.execute(
-            "var s=L(p.target);s.name=p.name;return {guid:G(s),name:N(s)};",
+            "var s=L(p.target,'Snapshot');s.name=p.name;return {guid:G(s),name:N(s)};",
             target=target,
             name=name,
         )

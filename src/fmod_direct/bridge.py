@@ -65,7 +65,8 @@ def encode_command(body: str, params: dict, expected: str | None, request_id: st
         if(!t)throw Error("Missing target");
         var o=project.lookup(t);
         if(!o)throw Error("Object not found: "+t);
-        if(type && !o.isOfType(type))throw Error("Expected "+type+" for "+t+", found "+o.entity);
+        if(type && (Array.isArray(type)?type.indexOf(o.entity)<0:o.entity!==type))
+          throw Error("Expected "+type+" for "+t+", found "+o.entity);
         return o;
       }
       var reply={requestId:args[0],project:current};
@@ -91,7 +92,9 @@ def encode_command(body: str, params: dict, expected: str | None, request_id: st
     return data
 
 
-async def receive(reader: asyncio.StreamReader, request_id: str) -> dict:
+async def receive(
+    reader: asyncio.StreamReader, request_id: str, expected: Path | None = None
+) -> dict:
     """2.04 sends a greeting, optional console frames and a NUL-terminated out() frame."""
     used = 0
     while True:
@@ -104,7 +107,12 @@ async def receive(reader: asyncio.StreamReader, request_id: str) -> dict:
         used += len(frame)
         if used > MAX_REPLY:
             raise RuntimeError("Studio response exceeds limit; use a smaller page")
-        line = frame[:-1].decode("utf-8").strip()
+        try:
+            line = frame[:-1].decode("utf-8").strip()
+        except UnicodeDecodeError as error:
+            raise RuntimeError(
+                "Invalid Studio response encoding; verify before retrying"
+            ) from error
         if line.startswith(("err():", "error():")):
             raise RuntimeError("Studio script failed: " + line[:1200])
         if not line.startswith("out():"):
@@ -121,7 +129,14 @@ async def receive(reader: asyncio.StreamReader, request_id: str) -> dict:
             )
         if "result" not in reply:
             raise RuntimeError("Studio response missing result")
-        return {"project": reply["project"], "result": reply["result"]}
+        active = reply.get("project")
+        if not isinstance(active, str) or not active.strip():
+            raise RuntimeError("Studio response missing project identity")
+        if expected is not None and os.path.normcase(active) != os.path.normcase(
+            expected.as_posix()
+        ):
+            raise RuntimeError("Unexpected Studio response project; verify before retrying")
+        return {"project": active, "result": reply["result"]}
 
 
 class StudioClient:
@@ -144,7 +159,7 @@ class StudioClient:
         try:
             writer.write(request)
             await writer.drain()
-            return await receive(reader, request_id)
+            return await receive(reader, request_id, self.settings.project)
         finally:
             writer.close()
 

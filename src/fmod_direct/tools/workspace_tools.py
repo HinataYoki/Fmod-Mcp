@@ -35,7 +35,9 @@ def register(mcp, client):
 
     @mcp.tool()
     async def workspace_editor_selection() -> dict[str, object]:
-        """Get the object currently selected in the open editor window."""
+        """List selected objects in the editor window. An empty selection returns []."""
         return await client.execute(
-            "var o=studio.window.editorSelection();return o?{guid:G(o),name:N(o),path:P(o)}:null;"
+            """var selection=studio.window.editorSelection()||[];
+            if(!Array.isArray(selection))selection=[selection];
+            return selection.map(function(o){return {guid:G(o),name:N(o),path:P(o)};});"""
         )
