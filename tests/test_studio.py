@@ -1,7 +1,9 @@
 """Opt-in real Studio checks. Mutating tests need an explicit disposable project."""
 
 import os
+import shutil
 import sys
+import tempfile
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -311,3 +313,62 @@ async def test_duplicate_names_and_destinations(project):
             with pytest.raises(RuntimeError, match="already in use"):
                 await call(rename, target=other, name=name)
             assert (await call(kind + "_info", target=other))["result"]["name"] == name + "B"
+
+
+@pytest.mark.skipif(
+    os.getenv("FMOD_TEST_WRITES") != "SAVE_AND_BUILD_DISPOSABLE",
+    reason="Requires a fresh disposable project and explicit permission to save and build",
+)
+async def test_publish_copy(project):
+    """Import a uniquely named WAV, save, then build one bank in a fresh temporary copy."""
+    root = project.parent
+    if root.parent != Path(tempfile.gettempdir()).resolve():
+        pytest.fail("Use a fresh project directory immediately under the system temp directory")
+    assets = root / "Assets"
+    wav = (assets / os.environ["FMOD_TEST_AUDIO"]).resolve(strict=True)
+    bank, platform = os.environ["FMOD_TEST_BANK"], os.environ["FMOD_TEST_PLATFORM"]
+    if not wav.is_relative_to(assets) or wav.suffix.lower() != ".wav" or not wav.is_file():
+        pytest.fail("FMOD_TEST_AUDIO must name a WAV in this copy's Assets directory")
+    if any(
+        not x or x in {".", ".."} or "/" in x or "\\" in x or ":" in x for x in (bank, platform)
+    ):
+        pytest.fail("Expected simple bank and platform names")
+    if any(p.resolve() != p for p in root.rglob("*")):
+        pytest.fail("The copy must not contain links to other directories")
+    async with connect(project, "publish") as call:
+        build = (await call("project_build_info"))["result"]
+        output = root / "Build"
+        if (root / build["output"]).resolve() != output or output.exists() or build["subfolders"]:
+            pytest.fail(
+                "Use a fresh copy with the default local Build directory and flat bank layout"
+            )
+        if build["banks"].count(bank) != 1 or build["platforms"].count(platform) != 1:
+            pytest.fail("Choose a unique root bank and a valid platform")
+        bank_path = "bank:/" + bank
+        await call("bank_info", target=bank_path)
+        label = "McpPublish" + uuid.uuid4().hex[:12]
+        source = root / (label + ".wav")
+        shutil.copyfile(wav, source)
+        asset = (await call("audio_import", file_path=str(source)))["result"]
+        assert asset["name"] == source.name
+        event = (await call("event_create", name=label, bank=bank_path, audio_guid=asset["guid"]))[
+            "result"
+        ]
+        guid = event["guid"]
+        await call("event_set_volume", target=guid, db=-5)
+        live = (await call("event_inspect", target=guid))["result"]
+        assert live["volume_db"] == pytest.approx(-5) and live["banks"] == [bank_path]
+        usage = (await call("audio_usage", audio_guid=asset["guid"]))["result"]
+        assert usage["total"] == 1 and usage["items"][0]["guid"] == guid
+        saved = (await call("project_save", confirm_project=str(project)))["result"]
+        assert saved["save_invoked"]
+        (copy,) = assets.rglob(source.name)
+        assert copy.read_bytes() == source.read_bytes()
+        assert any(
+            label in xml.read_text("utf-8-sig")
+            for xml in (root / "Metadata" / "Event").glob("*.xml")
+        )
+        built = (await call("project_build", banks=[bank], platforms=[platform]))["result"]
+        size = (output / platform / (bank + ".bank")).stat().st_size
+        assert built["studio_confirmed"] and size > 0
+        print("Saved", event["path"], guid, asset["guid"], bank, platform, size, "bytes")
