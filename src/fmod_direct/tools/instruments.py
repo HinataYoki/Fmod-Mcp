@@ -87,16 +87,11 @@ def register(mcp, client):
         return await client.execute(
             LIVE
             + """
-        var e=L(p.event,"Event"),found=e.getParameterPresets().filter(function(k){
-          return N(k.presetOwner)===p.name;
-        });
-        if(found.length!==1)throw Error("Parameter missing or ambiguous: "+p.name);
-        var param=found[0],choices=param.enumerationLabels||[];
+        var e=L(p.event,"Event"),param=eventParameter(e,p.name);
+        var choices=param.enumerationLabels||[];
         var value=typeof p.value==="string"?choices.indexOf(p.value):p.value;
         if(typeof p.value==="string" && value<0)throw Error("Unknown label: "+p.value);
-        if(value<param.minimum || value>param.maximum ||
-           (choices.length && (Math.floor(value)!==value || value>=choices.length)))
-          throw Error("Cursor outside parameter range");
+        checkParameterValue(param,value);
         e.setCursorPosition(param,value);
         return {event:P(e),parameter:p.name,cursor:e.getCursorPosition(param),initial:param.initialValue};
         """,

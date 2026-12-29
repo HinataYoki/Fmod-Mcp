@@ -127,6 +127,23 @@ async def test_schema_rejections_precede_any_connection(tmp_path, monkeypatch):
             "parameter_add",
             {"event_target": "event:/Test", "name": "Mood", "param_type": "UserEnumeration"},
         ),
+        (
+            "parameter_add",
+            {
+                "event_target": "event:/Test",
+                "name": "Count",
+                "param_type": "UserDiscrete",
+                "max": 2.5,
+            },
+        ),
+        (
+            "parameter_set_labels",
+            {"event_target": "event:/Test", "parameter_name": "Mat", "labels": ["A", "A"]},
+        ),
+        (
+            "parameter_set_labels",
+            {"event_target": "event:/Test", "parameter_name": "Mat", "labels": ["A", " B"]},
+        ),
         ("event_changes_preview", {"changes": [{"target": "event:/A", "db": -6}]}),
         ("event_changes_apply", {"token": "expired"}),
     ]:

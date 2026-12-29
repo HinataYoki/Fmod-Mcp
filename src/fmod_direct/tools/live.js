@@ -14,6 +14,19 @@ function parameterData(parameter) {
           minimum: parameter.minimum, maximum: parameter.maximum, initial: parameter.initialValue,
           global: !!parameter.isGlobal, labels: parameter.enumerationLabels || []};
 }
+function eventParameter(event, name) {
+  var found=event.getParameterPresets().filter(function(k){return N(k.presetOwner)===name;});
+  if(found.length!==1)throw Error("Parameter missing or ambiguous: "+name);
+  return found[0];
+}
+function checkParameterValue(param, value) {
+  var kind=param.parameterType, types=project.parameterType;
+  var discrete=kind===types.UserDiscrete||kind===types.UserEnumeration;
+  if(value<param.minimum || value>param.maximum ||
+     (discrete && (Math.floor(value)!==value || value===param.maximum)) ||
+     (kind===types.UserEnumeration && value>=param.enumerationLabels.length))
+    throw Error("Value outside parameter range or not an integer for a discrete parameter");
+}
 function summary(event) {
   return {guid: G(event), path: P(event), name: N(event),
           banks: bankPaths(event), bus: P(event.mixerInput && event.mixerInput.output),

@@ -2,6 +2,7 @@
 # Modified for FMOD Direct MCP: explicit client injection, local policies and Studio 2.04.
 from fmod_direct.error_codes import ErrorCode, FmodMCPError
 from fmod_direct.tools._common import check_name
+from fmod_direct.tools.queries import LIVE
 
 # The FMOD scripting API distinguishes game parameters (set by the game at
 # runtime) from the automation curves on a timeline. These are the documented
@@ -19,6 +20,13 @@ ALLOWED_PARAM_TYPES = {
     "EventConeAngle",
     "EventOrientation",
 }
+
+
+def _check_labels(labels: list[str] | None) -> None:
+    if not labels or len(set(labels)) != len(labels):
+        raise ValueError("UserEnumeration requires distinct non-empty labels")
+    for label in labels:
+        check_name(label, path_segment=False)
 
 
 def register(mcp, client):
@@ -42,40 +50,39 @@ def register(mcp, client):
         Args:
             event_target: event:/ path or {guid}.
             name: Parameter name.
-            param_type: User | UserEnumeration | Distance | Direction |
-                        Elevation | EventConeAngle | EventOrientation.
+            param_type: User | UserEnumeration | UserDiscrete | Speed | SpeedAbsolute |
+                        DistanceNormalized | Distance | Direction | Elevation | EventConeAngle |
+                        EventOrientation.
             min: Minimum value (default 0).
-            max: Maximum value (default 1).
+            max: Inclusive maximum for UserDiscrete. Studio stores one past the last index.
             labels: Required, ordered nonempty labels for UserEnumeration.
         """
         check_name(name)
         if param_type == "UserEnumeration":
-            if not labels or len(set(labels)) != len(labels) or not all(v.strip() for v in labels):
-                raise ValueError("UserEnumeration requires distinct non-empty labels")
+            _check_labels(labels)
             min, max = 0, len(labels)
         elif labels is not None or not min < max:
             raise ValueError("Non-enumerations require min < max and no labels")
+        if param_type == "UserDiscrete" and not (min.is_integer() and max.is_integer()):
+            raise ValueError("UserDiscrete requires integer bounds")
         if param_type not in ALLOWED_PARAM_TYPES:
             raise FmodMCPError(ErrorCode.INVALID_TYPE, f"invalid param_type {param_type!r}")
         return await client.execute(
-            "var e=L(p.event_target,'Event');"
-            "var existing=(e.getParameterPresets?e.getParameterPresets():[])||[];"
-            "function pname(item){var rel=item.relationships&&item.relationships.presetOwner;"
-            "var dest=rel?rel.destinations:null;return (dest&&dest[0])?N(dest[0]):null;}"
-            "for(var i=0;i<existing.length;i++){"
-            "if(pname(existing[i])===p.name){throw new Error("
-            "'parameter \\''+p.name+'\\' already exists on this event (guid '+"
-            "G(existing[i])+'); use parameter_set_initial to change it or "
-            "parameter_list to inspect it instead of creating a duplicate.');}}"
-            "var pt=studio.project.parameterType[p.param_type];"
-            "if(pt===undefined)throw new Error('Unknown parameter type: '+p.param_type);"
-            "if(project.lookup('parameter:/'+p.name))throw Error('Preset exists; use parameter_link');"
-            "var def={name:p.name,type:pt,min:p.min,max:p.max};"
-            "if(p.labels)def.enumerationLabels=p.labels;"
-            "var prm=e.addGameParameter(def);"
-            "var actual=prm.preset||prm;"
-            "return {guid:G(actual),proxyGuid:G(prm),name:p.name,type:p.param_type,"
-            "labels:actual.enumerationLabels||[],minimum:actual.minimum,maximum:actual.maximum};",
+            """
+            var e=L(p.event_target,"Event"),pt=project.parameterType[p.param_type];
+            if(pt===undefined)throw Error("Unknown parameter type: "+p.param_type);
+            if(e.getParameterPresets().some(function(k){return N(k.presetOwner)===p.name;}))
+              throw Error("Parameter already exists on this event: "+p.name);
+            if(project.lookup("parameter:/"+p.name))throw Error("Preset exists; use parameter_link");
+            var def={name:p.name,type:pt,min:p.min,max:p.max};
+            if(p.labels)def.enumerationLabels=p.labels;
+            var prm=e.addGameParameter(def),actual=prm.preset||prm;
+            if(p.param_type==="User"||p.param_type==="UserDiscrete")
+              actual.initialValue=Math.max(p.min,Math.min(p.max,actual.initialValue));
+            return {guid:G(actual),proxyGuid:G(prm),name:p.name,type:p.param_type,
+                    labels:actual.enumerationLabels||[],minimum:actual.minimum,
+                    maximum:actual.maximum,initial:actual.initialValue};
+            """,
             event_target=event_target,
             name=name,
             param_type=param_type,
@@ -94,14 +101,7 @@ def register(mcp, client):
             event_target: event:/ path or {guid}.
         """
         return await client.execute(
-            "var e=L(p.event_target,'Event');"
-            "var ps=(e.getParameterPresets?e.getParameterPresets():[])||[];"
-            "var out=[];"
-            "for(var i=0;i<ps.length;i++){"
-            "var rel=ps[i].relationships&&ps[i].relationships.presetOwner;"
-            "var dest=rel?rel.destinations:null;"
-            "out.push({guid:G(ps[i]),name:(dest&&dest[0])?N(dest[0]):null});}"
-            "return out;",
+            LIVE + 'return L(p.event_target,"Event").getParameterPresets().map(parameterData);',
             event_target=event_target,
         )
 
@@ -117,15 +117,18 @@ def register(mcp, client):
             value: Initial value.
         """
         return await client.execute(
-            "var e=L(p.event_target,'Event');"
-            "var ps=(e.getParameterPresets?e.getParameterPresets():[])||[];"
-            "function pname(item){var rel=item.relationships&&item.relationships.presetOwner;"
-            "var dest=rel?rel.destinations:null;return (dest&&dest[0])?N(dest[0]):null;}"
-            "var found=null;"
-            "for(var i=0;i<ps.length;i++){if(pname(ps[i])===p.parameter_name){found=ps[i];break;}}"
-            "if(!found)throw new Error('Parameter not found on event: '+p.parameter_name);"
-            "found.initialValue=p.value;"
-            "return {parameter:p.parameter_name,initialValue:found.initialValue};",
+            LIVE
+            + """
+            var found=eventParameter(L(p.event_target,"Event"),p.parameter_name);
+            checkParameterValue(found,p.value);
+            var prior=found.initialValue;
+            found.initialValue=p.value;
+            if(Math.abs(found.initialValue-p.value)>0.000001*Math.max(1,Math.abs(p.value))){
+              found.initialValue=prior;
+              throw Error("Unexpected initial value; inspect the parameter");
+            }
+            return {parameter:p.parameter_name,initialValue:found.initialValue};
+            """,
             event_target=event_target,
             parameter_name=parameter_name,
             value=value,
@@ -142,22 +145,32 @@ def register(mcp, client):
             parameter_name: The parameter's name.
             labels: Human-readable labels, in order (e.g. ["Off","Quiet","Loud"]).
         """
-        if not labels or len(set(labels)) != len(labels) or not all(x.strip() for x in labels):
-            raise FmodMCPError(
-                ErrorCode.INVALID_PARAMETER,
-                "labels must be a non-empty list of strings",
-            )
+        _check_labels(labels)
         return await client.execute(
-            "var e=L(p.event_target,'Event');"
-            "var ps=(e.getParameterPresets?e.getParameterPresets():[])||[];"
-            "function pname(item){var rel=item.relationships&&item.relationships.presetOwner;"
-            "var dest=rel?rel.destinations:null;return (dest&&dest[0])?N(dest[0]):null;}"
-            "var found=null;"
-            "for(var i=0;i<ps.length;i++){if(pname(ps[i])===p.parameter_name){found=ps[i];break;}}"
-            "if(!found)throw new Error('Parameter not found on event: '+p.parameter_name);"
-            "if(found.parameterType!==project.parameterType.UserEnumeration)throw Error('Expected a labeled parameter');"
-            "found.enumerationLabels=p.labels;"
-            "return {parameter:p.parameter_name,labels:found.enumerationLabels};",
+            LIVE
+            + """
+            var found=eventParameter(L(p.event_target,"Event"),p.parameter_name);
+            if(found.parameterType!==project.parameterType.UserEnumeration)
+              throw Error("Expected a labeled parameter");
+            if(found.initialValue>=p.labels.length)
+              throw Error("Set a valid initial value before removing labels");
+            var old=found.enumerationLabels.slice(),max=found.maximum;
+            function setLabels(labels,upper){
+              if(upper>found.maximum)found.maximum=upper;
+              found.enumerationLabels=labels;
+              if(upper<found.maximum)found.maximum=upper;
+            }
+            try{
+              setLabels(p.labels,p.labels.length);
+              if(found.maximum!==p.labels.length||
+                 JSON.stringify(found.enumerationLabels)!==JSON.stringify(p.labels))
+                throw Error("Label or range read-back failed");
+            }catch(err){
+              setLabels(old,max);
+              throw err;
+            }
+            return {parameter:p.parameter_name,labels:found.enumerationLabels,maximum:found.maximum};
+            """,
             event_target=event_target,
             parameter_name=parameter_name,
             labels=labels,

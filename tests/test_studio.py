@@ -222,3 +222,60 @@ async def test_automation_drivers_retries_and_precision(project):
         assert by_id[first["guid"]]["points"] == points
         assert by_id[second["curveGuid"]]["driverGuid"] == param["guid"]
         assert by_id[second["curveGuid"]]["points"] == [[0.25, -5]]
+
+
+@pytest.mark.skipif(
+    os.getenv("FMOD_TEST_WRITES") != "DISPOSABLE", reason="Requires a disposable project"
+)
+async def test_parameter_range_and_label_edits(project):
+    async with connect(project, "edit") as call:
+        name = "Param" + uuid.uuid4().hex[:12]
+        event = (await call("event_create", name=name))["result"]["guid"]
+        await call(
+            "parameter_add",
+            event_target=event,
+            name=name,
+            param_type="UserEnumeration",
+            labels=["A", "B"],
+        )
+        preset = {"event_target": event, "parameter_name": name}
+        expanded = (await call("parameter_set_labels", **preset, labels=["A", "B", "C", "D"]))[
+            "result"
+        ]
+        assert expanded["maximum"] == 4
+        await call("parameter_set_initial", **preset, value=3)
+        with pytest.raises(RuntimeError, match="initial value"):
+            await call("parameter_set_labels", **preset, labels=["A", "B"])
+        for value in (4, 1.25, -1):
+            with pytest.raises(RuntimeError, match="parameter range"):
+                await call("parameter_set_initial", **preset, value=value)
+        actual = (await call("parameter_list", event_target=event))["result"][0]
+        assert actual["initial"] == 3 and actual["labels"] == expanded["labels"]
+        await call("parameter_set_initial", **preset, value=1)
+        await call("parameter_set_labels", **preset, labels=["A", "B"])
+        actual = (await call("parameter_list", event_target=event))["result"][0]
+        assert actual["maximum"] == 2 and actual["labels"] == ["A", "B"]
+        step = name + "Step"
+        discrete = (
+            await call(
+                "parameter_add",
+                event_target=event,
+                name=step,
+                param_type="UserDiscrete",
+                min=2,
+                max=6,
+            )
+        )["result"]
+        assert discrete["initial"] == 2 and discrete["maximum"] == 7
+        await call("parameter_set_initial", event_target=event, parameter_name=step, value=6)
+        for value in (7, 2.5):
+            with pytest.raises(RuntimeError, match="parameter range"):
+                await call(
+                    "parameter_set_initial", event_target=event, parameter_name=step, value=value
+                )
+            with pytest.raises(RuntimeError, match="parameter range"):
+                await call("event_parameter_cursor", event_target=event, name=step, value=value)
+        negative = (
+            await call("parameter_add", event_target=event, name=name + "Neg", min=-6, max=-2)
+        )["result"]
+        assert negative["initial"] == -2
